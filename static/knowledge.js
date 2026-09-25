@@ -38,6 +38,7 @@
   function graphTheme() {
     const styles = getComputedStyle(document.documentElement);
     return {
+      bg: styles.getPropertyValue("--bg").trim() || "#0f1218",
       text: styles.getPropertyValue("--text").trim() || "#e8eaef",
       muted: styles.getPropertyValue("--muted").trim() || "#8b93a7",
       accent: styles.getPropertyValue("--accent").trim() || "#5b8cff",
@@ -223,7 +224,27 @@
     }
   }
 
-  async function createNote(titleHint) {
+  async function createLinkedNote(source, at) {
+    if (!source || !source.resolved || !source.note_id) {
+      setStatus("Сначала создайте заметку для этой точки");
+      return;
+    }
+    const sourceId = source.note_id;
+    const note = await createNote("", { at });
+    if (!note) return;
+    await createDirectLink(
+      { resolved: true, note_id: sourceId },
+      { title: note.title }
+    );
+    try {
+      const fresh = await api(noteUrl(note.id, "note"));
+      applyNoteToEditor(fresh, { preserveMode: true });
+      els.title.focus();
+      els.title.select();
+    } catch (_) {}
+  }
+
+  async function createNote(titleHint, opts) {
     if (dirty && selectedId) await saveNote(true);
     let title = (titleHint || "").trim();
     if (!title) {
@@ -243,18 +264,30 @@
       });
       if (data.graph) setGraph(data.graph);
       if (data.note) {
+        if (opts && opts.at) {
+          const node = sim.nodes.find((n) => n.note_id === data.note.id);
+          if (node) {
+            node.x = opts.at.x;
+            node.y = opts.at.y;
+            node.vx = 0;
+            node.vy = 0;
+            node.born = performance.now();
+          }
+        }
         syncNoteCache(data.note);
         applyNoteToEditor(data.note);
         els.title.focus();
         els.title.select();
       }
       renderNoteList();
+      return data.note || null;
     } catch (err) {
       if (err.status === 409 && err.data && err.data.id) {
         openNote(err.data.id);
-        return;
+        return null;
       }
       setStatus(err.message || "Ошибка");
+      return null;
     }
   }
 
@@ -266,6 +299,8 @@
       setStatus("Нужно название");
       return;
     }
+    const cached = notes.find((n) => n.id === selectedId);
+    const renamed = !!cached && cached.title !== title;
     saving = true;
     if (!silent) setStatus("Сохранение…");
     try {
@@ -278,6 +313,12 @@
       if (data.note) {
         syncNoteCache(data.note);
         applyNoteToEditor(data.note, { preserveMode: true });
+      }
+      if (renamed) {
+        try {
+          const listed = await api(urls.notes);
+          if (Array.isArray(listed.notes)) notes = listed.notes;
+        } catch (_) {}
       }
       setStatus(silent ? "" : "Сохранено");
       renderNoteList();
@@ -298,7 +339,7 @@
   async function deleteNote() {
     if (!selectedId) return;
     const title = els.title.value.trim() || "заметку";
-    if (!confirm(`Удалить «${title}»?`)) return;
+    if (!(await uiConfirm(`Удалить «${title}»?`, { okText: "Удалить" }))) return;
     try {
       const data = await api(noteUrl(selectedId, "delete"), { method: "POST", body: "{}" });
       notes = notes.filter((n) => n.id !== selectedId);
@@ -308,6 +349,10 @@
       root.classList.remove("has-editor");
       if (data.graph) setGraph(data.graph);
       sim.highlightNoteId = null;
+      try {
+        const listed = await api(urls.notes);
+        if (Array.isArray(listed.notes)) notes = listed.notes;
+      } catch (_) {}
       renderNoteList();
     } catch (_) {
       setStatus("Не удалось удалить");
@@ -325,48 +370,189 @@
 
   /* ---------- Read mode (rendered preview without raw [[brackets]]) ---------- */
 
-  const WIKILINK_RE = /\[\[\s*([^\]|#]+?)\s*(?:#[^|\]]*)?(?:\|([^\]]+))?\s*\]\]/g;
-
   function buildTitleLookup() {
     const map = new Map();
     notes.forEach((n) => map.set(n.title.toLowerCase().trim(), n));
     return map;
   }
 
-  function appendLineWithLinks(container, line, lookup) {
-    WIKILINK_RE.lastIndex = 0;
-    let lastIndex = 0;
-    let match;
-    while ((match = WIKILINK_RE.exec(line))) {
-      if (match.index > lastIndex) {
-        container.appendChild(document.createTextNode(line.slice(lastIndex, match.index)));
-      }
-      const rawTitle = match[1].trim();
-      const alias = (match[2] || "").trim();
-      const found = lookup.get(rawTitle.toLowerCase());
-      const chip = document.createElement("button");
-      chip.type = "button";
-      chip.className = "kg-wikilink" + (found ? "" : " kg-wikilink--unresolved");
-      chip.textContent = alias || rawTitle;
-      if (found) {
-        chip.title = rawTitle;
-        chip.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          openNote(found.id);
-        });
-      } else {
-        chip.title = "Создать «" + rawTitle + "»";
-        chip.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          createNote(rawTitle);
-        });
-      }
-      container.appendChild(chip);
-      lastIndex = WIKILINK_RE.lastIndex;
+  function makeWikilink(rawTitle, alias, lookup) {
+    const found = lookup.get(rawTitle.toLowerCase());
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "kg-wikilink" + (found ? "" : " kg-wikilink--unresolved");
+    chip.textContent = alias || rawTitle;
+    if (found) {
+      chip.title = rawTitle;
+      chip.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        openNote(found.id);
+      });
+    } else {
+      chip.title = "Создать «" + rawTitle + "»";
+      chip.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        createNote(rawTitle);
+      });
     }
-    if (lastIndex < line.length) {
-      container.appendChild(document.createTextNode(line.slice(lastIndex)));
+    return chip;
+  }
+
+  const INLINE_RE =
+    /`([^`]+)`|\[\[\s*([^\]|#]+?)\s*(?:#[^|\]]*)?(?:\|([^\]]+))?\s*\]\]|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|(?<![\w*])\*([^*\s](?:[^*]*[^*\s])?)\*(?![\w*])|(?<![\w_])_([^_\s](?:[^_]*[^_\s])?)_(?![\w_])/g;
+
+  function appendInline(container, text, lookup) {
+    const re = new RegExp(INLINE_RE.source, "g");
+    let last = 0;
+    let m;
+    const wrap = (tag, inner) => {
+      const el = document.createElement(tag);
+      appendInline(el, inner, lookup);
+      container.appendChild(el);
+    };
+    while ((m = re.exec(text))) {
+      if (m.index > last) container.appendChild(document.createTextNode(text.slice(last, m.index)));
+      if (m[1] !== undefined) {
+        const c = document.createElement("code");
+        c.textContent = m[1];
+        container.appendChild(c);
+      } else if (m[2] !== undefined) {
+        container.appendChild(makeWikilink(m[2].trim(), (m[3] || "").trim(), lookup));
+      } else if (m[4] !== undefined) {
+        const a = document.createElement("a");
+        a.href = m[5];
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+        appendInline(a, m[4], lookup);
+        container.appendChild(a);
+      } else if (m[6] !== undefined) wrap("strong", m[6]);
+      else if (m[7] !== undefined) wrap("strong", m[7]);
+      else if (m[8] !== undefined) wrap("del", m[8]);
+      else if (m[9] !== undefined) wrap("em", m[9]);
+      else if (m[10] !== undefined) wrap("em", m[10]);
+      last = re.lastIndex;
     }
+    if (last < text.length) container.appendChild(document.createTextNode(text.slice(last)));
+  }
+
+  function appendInlineLines(container, lines, lookup) {
+    lines.forEach((line, i) => {
+      appendInline(container, line, lookup);
+      if (i < lines.length - 1) container.appendChild(document.createElement("br"));
+    });
+  }
+
+  function renderMarkdown(container, text, lookup) {
+    const lines = text.replace(/\r\n?/g, "\n").split("\n");
+    const LIST_RE = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+    let i = 0;
+
+    function parseBlocks(stopFn) {
+      const frag = document.createDocumentFragment();
+      while (i < lines.length) {
+        const line = lines[i];
+        if (stopFn && stopFn(line)) break;
+        if (!line.trim()) {
+          i++;
+          continue;
+        }
+        let m;
+        if ((m = /^\s*(```|~~~)\s*(\S*)\s*$/.exec(line))) {
+          const fence = m[1];
+          const buf = [];
+          i++;
+          while (i < lines.length && !lines[i].trim().startsWith(fence)) buf.push(lines[i++]);
+          i++;
+          const pre = document.createElement("pre");
+          const code = document.createElement("code");
+          code.textContent = buf.join("\n");
+          pre.appendChild(code);
+          frag.appendChild(pre);
+        } else if ((m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line))) {
+          const h = document.createElement("h" + m[1].length);
+          appendInline(h, m[2], lookup);
+          frag.appendChild(h);
+          i++;
+        } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
+          frag.appendChild(document.createElement("hr"));
+          i++;
+        } else if (/^\s*>/.test(line)) {
+          const buf = [];
+          while (i < lines.length && /^\s*>/.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ""));
+          const bq = document.createElement("blockquote");
+          const sub = renderMarkdownFragment(buf.join("\n"), lookup);
+          bq.appendChild(sub);
+          frag.appendChild(bq);
+        } else if (LIST_RE.test(line)) {
+          frag.appendChild(parseList(LIST_RE.exec(line)[1].length));
+        } else {
+          const buf = [];
+          while (
+            i < lines.length &&
+            lines[i].trim() &&
+            !/^\s*(```|~~~)/.test(lines[i]) &&
+            !/^#{1,6}\s/.test(lines[i]) &&
+            !/^\s*>/.test(lines[i]) &&
+            !LIST_RE.test(lines[i]) &&
+            !/^\s*([-*_])(\s*\1){2,}\s*$/.test(lines[i])
+          ) {
+            buf.push(lines[i++]);
+          }
+          if (!buf.length) {
+            buf.push(lines[i++]);
+          }
+          const p = document.createElement("p");
+          appendInlineLines(p, buf, lookup);
+          frag.appendChild(p);
+        }
+      }
+      return frag;
+    }
+
+    function parseList(indent) {
+      const first = LIST_RE.exec(lines[i]);
+      const ordered = /\d/.test(first[2]);
+      const list = document.createElement(ordered ? "ol" : "ul");
+      while (i < lines.length) {
+        const m = LIST_RE.exec(lines[i]);
+        if (!m) break;
+        const ind = m[1].length;
+        if (ind < indent) break;
+        if (ind > indent) {
+          const lastLi = list.lastElementChild;
+          if (!lastLi) break;
+          lastLi.appendChild(parseList(ind));
+          continue;
+        }
+        if (/\d/.test(m[2]) !== ordered) break;
+        const li = document.createElement("li");
+        let content = m[3];
+        const task = /^\[([ xX])\]\s+(.*)$/.exec(content);
+        if (task) {
+          li.className = "kg-md-task";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.disabled = true;
+          cb.checked = task[1] !== " ";
+          li.appendChild(cb);
+          content = task[2];
+        }
+        appendInline(li, content, lookup);
+        list.appendChild(li);
+        i++;
+      }
+      return list;
+    }
+
+    container.appendChild(parseBlocks());
+  }
+
+  function renderMarkdownFragment(text, lookup) {
+    const holder = document.createElement("div");
+    renderMarkdown(holder, text, lookup);
+    const frag = document.createDocumentFragment();
+    while (holder.firstChild) frag.appendChild(holder.firstChild);
+    return frag;
   }
 
   function renderPreview(body) {
@@ -379,16 +565,7 @@
       els.preview.appendChild(empty);
       return;
     }
-    const lookup = buildTitleLookup();
-    text.split(/\n{2,}/).forEach((para) => {
-      const p = document.createElement("p");
-      const lines = para.split("\n");
-      lines.forEach((line, i) => {
-        appendLineWithLinks(p, line, lookup);
-        if (i < lines.length - 1) p.appendChild(document.createElement("br"));
-      });
-      els.preview.appendChild(p);
-    });
+    renderMarkdown(els.preview, text, buildTitleLookup());
   }
 
   function setEditorMode(next) {
@@ -526,8 +703,13 @@
         note_id: n.note_id,
         title: n.title,
         resolved: !!n.resolved,
-        x: old ? old.x : (Math.random() - 0.5) * 240,
-        y: old ? old.y : (Math.random() - 0.5) * 240,
+        out: 0,
+        r: 7,
+        x: old ? old.x : 0,
+        y: old ? old.y : 0,
+        hasPos: !!old,
+        born: old ? old.born : performance.now() + (preservePositions ? 0 : Math.random() * 350),
+        hv: old ? old.hv : 0,
         vx: old ? old.vx * 0.2 : 0,
         vy: old ? old.vy * 0.2 : 0,
         fx: null,
@@ -537,19 +719,138 @@
 
     const idToNode = new Map(nodes.map((n) => [n.id, n]));
     const edges = [];
+    const seen = new Set();
     (graph.edges || []).forEach((e) => {
-      if (!allowed.has(e.source) || !allowed.has(e.target)) return;
+      if (!allowed.has(e.source) || !allowed.has(e.target) || e.source === e.target) return;
+      const key = e.source + ">" + e.target;
+      if (seen.has(key)) return;
+      seen.add(key);
       const s = idToNode.get(e.source);
       const t = idToNode.get(e.target);
       if (!s || !t) return;
+      s.out += 1;
       edges.push({ source: s, target: t });
     });
+    nodes.forEach((n) => {
+      n.r = nodeRadius(n);
+    });
+    applyHierarchySizes(nodes, edges);
+
+    placeNodes(nodes, edges);
 
     sim.nodes = nodes;
     sim.edges = edges;
     sim.alpha = 1;
     updateStats();
     els.empty.hidden = nodes.length > 0;
+  }
+
+  function nodeRadius(n) {
+    const base = n.resolved ? 7 : 5;
+    return Math.min(30, base + Math.sqrt(n.out) * 4.5);
+  }
+
+  // A node that (transitively) links to another, without being linked back,
+  // is higher in the hierarchy and must not be smaller than it.
+  function applyHierarchySizes(nodes, edges) {
+    const adj = new Map(nodes.map((n) => [n.id, []]));
+    edges.forEach((e) => adj.get(e.source.id).push(e.target));
+    const reach = new Map();
+    nodes.forEach((n) => {
+      const seen = new Set();
+      const stack = [n];
+      while (stack.length) {
+        adj.get(stack.pop().id).forEach((t) => {
+          if (!seen.has(t.id)) {
+            seen.add(t.id);
+            stack.push(t);
+          }
+        });
+      }
+      reach.set(n.id, seen);
+    });
+    const pairs = [];
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    nodes.forEach((a) => {
+      reach.get(a.id).forEach((id) => {
+        if (!reach.get(id).has(a.id)) pairs.push([a, byId.get(id)]);
+      });
+    });
+    for (let pass = 0; pass < nodes.length; pass++) {
+      let changed = false;
+      pairs.forEach(([anc, desc]) => {
+        const need = Math.min(46, desc.r + 2);
+        if (anc.r < need) {
+          anc.r = need;
+          changed = true;
+        }
+      });
+      if (!changed) break;
+    }
+  }
+
+  // Distance from a hub to its ring of children: the ring must fit them all.
+  function ringRadius(hub) {
+    return Math.max(70, hub.r + 44, hub.out * 8.5);
+  }
+
+  function placeNodes(nodes, edges) {
+    const fresh = nodes.filter((n) => !n.hasPos);
+    if (!fresh.length) return;
+
+    const parentOf = new Map();
+    const children = new Map();
+    edges.forEach((e) => {
+      if (!children.has(e.source.id)) children.set(e.source.id, []);
+      children.get(e.source.id).push(e.target);
+      const cur = parentOf.get(e.target.id);
+      if (!cur || e.source.out > cur.out) parentOf.set(e.target.id, e.source);
+    });
+    const jitter = () => (Math.random() - 0.5) * 20;
+
+    if (fresh.length < nodes.length) {
+      fresh.forEach((n) => {
+        const anchor = parentOf.get(n.id) || (children.get(n.id) || []).find((c) => c.hasPos);
+        const base = anchor && anchor.hasPos ? anchor : null;
+        const ang = Math.random() * Math.PI * 2;
+        const dist = base ? ringRadius(base) : 200;
+        n.x = (base ? base.x : 0) + Math.cos(ang) * dist + jitter();
+        n.y = (base ? base.y : 0) + Math.sin(ang) * dist + jitter();
+      });
+      return;
+    }
+
+    const hubs = nodes.filter((n) => n.out > 0);
+    hubs.sort((a, b) => b.out - a.out);
+    const placed = new Set();
+    const avg = hubs.length ? hubs.reduce((s, h) => s + ringRadius(h), 0) / hubs.length : 100;
+    hubs.forEach((h, idx) => {
+      const ang = idx * 2.39996;
+      const rad = idx === 0 ? 0 : Math.sqrt(idx) * avg * 2.2;
+      h.x = Math.cos(ang) * rad;
+      h.y = Math.sin(ang) * rad;
+      placed.add(h.id);
+    });
+    hubs.forEach((h) => {
+      const kids = (children.get(h.id) || []).filter((c) => !placed.has(c.id));
+      const R = ringRadius(h);
+      const offset = Math.random() * Math.PI * 2;
+      kids.forEach((c, k) => {
+        const ang = offset + (k / kids.length) * Math.PI * 2;
+        c.x = h.x + Math.cos(ang) * R;
+        c.y = h.y + Math.sin(ang) * R;
+        placed.add(c.id);
+      });
+    });
+    const rest = nodes.filter((n) => !placed.has(n.id));
+    const outer = placed.size
+      ? Math.max(...nodes.filter((n) => placed.has(n.id)).map((n) => Math.hypot(n.x, n.y))) + 90
+      : 120;
+    rest.forEach((n, k) => {
+      const ang = (k / Math.max(1, rest.length)) * Math.PI * 2;
+      n.x = Math.cos(ang) * outer;
+      n.y = Math.sin(ang) * outer;
+    });
   }
 
   function updateStats() {
@@ -567,8 +868,7 @@
 
     const alpha = sim.alpha;
     const n = nodes.length;
-    const charge = -180 - Math.min(n, 40) * 4;
-    const linkDist = 90 + Math.min(n, 30) * 1.5;
+    const charge = -260;
 
     for (let i = 0; i < n; i++) {
       for (let j = i + 1; j < n; j++) {
@@ -578,7 +878,12 @@
         let dy = b.y - a.y;
         let dist2 = dx * dx + dy * dy || 0.01;
         let dist = Math.sqrt(dist2);
-        let force = (charge * alpha) / dist2;
+        // hubs repel each other in proportion to the size of their clusters
+        const wa = 1 + a.out * 0.9;
+        const wb = 1 + b.out * 0.9;
+        let force = (charge * alpha * Math.sqrt(wa * wb)) / Math.max(dist2, 100);
+        const minDist = a.r + b.r + 30;
+        if (dist < minDist) force -= (minDist - dist) * 0.5 * alpha;
         let fx = (dx / dist) * force;
         let fy = (dy / dist) * force;
         a.vx += fx;
@@ -595,8 +900,8 @@
       let dx = b.x - a.x;
       let dy = b.y - a.y;
       let dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
-      let diff = dist - linkDist;
-      let force = diff * 0.04 * alpha;
+      let diff = dist - ringRadius(a);
+      let force = diff * 0.05 * alpha;
       let fx = (dx / dist) * force;
       let fy = (dy / dist) * force;
       a.vx += fx;
@@ -607,8 +912,8 @@
 
     for (let i = 0; i < n; i++) {
       const node = nodes[i];
-      node.vx += (-node.x) * 0.01 * alpha;
-      node.vy += (-node.y) * 0.01 * alpha;
+      node.vx += (-node.x) * 0.003 * alpha;
+      node.vy += (-node.y) * 0.003 * alpha;
       if (node.fx != null) {
         node.x = node.fx;
         node.vx = 0;
@@ -652,14 +957,14 @@
   function findNodeAt(sx, sy, size) {
     const p = screenToWorld(sx, sy, size);
     let best = null;
-    let bestDist = 18 / sim.transform.k;
+    let bestDist = Infinity;
     for (let i = sim.nodes.length - 1; i >= 0; i--) {
       const n = sim.nodes[i];
       const dx = n.x - p.x;
       const dy = n.y - p.y;
       const d = Math.sqrt(dx * dx + dy * dy);
-      const r = (n.resolved ? 10 : 7) / sim.transform.k + 4 / sim.transform.k;
-      if (d < r && d < bestDist + 4) {
+      const r = n.r + 4 / sim.transform.k;
+      if (d < r && d < bestDist) {
         best = n;
         bestDist = d;
       }
@@ -694,12 +999,35 @@
     return best;
   }
 
+  const easeOutBack = (t) => {
+    const c = 1.70158;
+    const x = t - 1;
+    return 1 + (c + 1) * x * x * x + c * x * x;
+  };
+
+  function drawArrow(ctx, x, y, angle, size, color) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-size, size * 0.5);
+    ctx.lineTo(-size * 0.72, 0);
+    ctx.lineTo(-size, -size * 0.5);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.restore();
+  }
+
   function draw() {
     const canvas = els.canvas;
     const ctx = canvas.getContext("2d");
     const colors = graphTheme();
     const size = resizeCanvas();
     const { w, h, dpr } = size;
+    const now = performance.now();
+    const k = sim.transform.k;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
@@ -707,7 +1035,7 @@
 
     ctx.save();
     ctx.translate(w / 2 + sim.transform.x, h / 2 + sim.transform.y);
-    ctx.scale(sim.transform.k, sim.transform.k);
+    ctx.scale(k, k);
 
     const hlId = sim.highlightNoteId;
     const hover = sim.hovered;
@@ -728,73 +1056,188 @@
     }
     const dimming = neighborIds.size > 0;
 
-    sim.edges.forEach((e) => {
+    sim.nodes.forEach((n) => {
+      const target = hover && hover.id === n.id ? 1 : 0;
+      n.hv = (n.hv || 0) + (target - (n.hv || 0)) * 0.2;
+      const age = Math.max(0, now - (n.born || 0)) / 520;
+      n.appear = age >= 1 ? 1 : Math.max(0, easeOutBack(age));
+      n.fade = Math.min(1, age * 1.6);
+      n.dr = n.r * n.appear * (1 + 0.14 * n.hv);
+    });
+
+    sim.edges.forEach((e, idx) => {
       const removable = sim.linkMode && !sim.linkFrom && sim.hoveredEdge === e;
       const active =
         removable || !dimming || (neighborIds.has(e.source.id) && neighborIds.has(e.target.id));
-      ctx.beginPath();
-      ctx.moveTo(e.source.x, e.source.y);
-      ctx.lineTo(e.target.x, e.target.y);
+      const a = e.source;
+      const b = e.target;
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
+      const ux = dx / dist;
+      const uy = dy / dist;
+      const sx = a.x + ux * a.dr;
+      const sy = a.y + uy * a.dr;
+      const ex = b.x - ux * (b.dr + 2);
+      const ey = b.y - uy * (b.dr + 2);
+      if ((ex - sx) * ux + (ey - sy) * uy <= 0) return;
+      const fade = Math.min(a.fade, b.fade);
+
+      let stroke;
+      let width;
       if (removable) {
-        ctx.strokeStyle = withAlpha(colors.danger, 0.9);
-        ctx.lineWidth = 2.2 / sim.transform.k;
+        stroke = withAlpha(colors.danger, 0.95);
+        width = 2.6 / k;
       } else {
-        ctx.strokeStyle = active ? withAlpha(colors.accent, 0.52) : withAlpha(colors.border, 0.58);
-        ctx.lineWidth = (active ? 1.4 : 1) / sim.transform.k;
+        const grad = ctx.createLinearGradient(sx, sy, ex, ey);
+        grad.addColorStop(0, withAlpha(colors.accent, (active ? 0.22 : 0.08) * fade));
+        grad.addColorStop(1, withAlpha(colors.accent, (active ? 0.75 : 0.16) * fade));
+        stroke = grad;
+        width = (active ? 1.8 : 1.1) / k;
       }
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ex, ey);
+      ctx.strokeStyle = stroke;
+      ctx.lineWidth = width;
+      ctx.lineCap = "round";
       ctx.stroke();
+
+      const arrowColor = removable
+        ? withAlpha(colors.danger, 0.95)
+        : withAlpha(colors.accent, (active ? 0.85 : 0.2) * fade);
+      drawArrow(ctx, ex, ey, Math.atan2(uy, ux), 8 / k, arrowColor);
+
+      if (active && !removable && fade > 0.9 && dist > 40) {
+        const t = ((now / 2600 + idx * 0.137) % 1 + 1) % 1;
+        const px = sx + (ex - sx) * t;
+        const py = sy + (ey - sy) * t;
+        const pulse = Math.sin(t * Math.PI);
+        ctx.beginPath();
+        ctx.arc(px, py, (1.6 + pulse) / k, 0, Math.PI * 2);
+        ctx.fillStyle = withAlpha(colors.accent, 0.35 + 0.5 * pulse);
+        ctx.fill();
+      }
     });
 
     if (sim.linkMode && sim.linkFrom) {
+      const from = sim.linkFrom;
+      const px = sim.linkPointer.x;
+      const py = sim.linkPointer.y;
+      const overTarget = sim.hovered && sim.hovered.id !== from.id;
+      const dx = px - from.x;
+      const dy = py - from.y;
+      const dist = Math.sqrt(dx * dx + dy * dy) || 1;
       ctx.beginPath();
-      ctx.moveTo(sim.linkFrom.x, sim.linkFrom.y);
-      ctx.lineTo(sim.linkPointer.x, sim.linkPointer.y);
-      ctx.strokeStyle = withAlpha(colors.accent, 0.85);
-      ctx.lineWidth = 1.8 / sim.transform.k;
-      ctx.setLineDash([5 / sim.transform.k, 4 / sim.transform.k]);
+      ctx.moveTo(from.x + (dx / dist) * from.dr, from.y + (dy / dist) * from.dr);
+      ctx.lineTo(px, py);
+      ctx.strokeStyle = withAlpha(colors.accent, 0.9);
+      ctx.lineWidth = 2 / k;
+      ctx.setLineDash([6 / k, 5 / k]);
+      ctx.lineDashOffset = (-now / 40) / k;
       ctx.stroke();
       ctx.setLineDash([]);
+      if (!overTarget && dist > from.dr + 24) {
+        const gr = 13 + Math.sin(now / 220) * 1.5;
+        ctx.beginPath();
+        ctx.arc(px, py, gr, 0, Math.PI * 2);
+        ctx.fillStyle = withAlpha(colors.accent, 0.14);
+        ctx.fill();
+        ctx.strokeStyle = withAlpha(colors.accent, 0.9);
+        ctx.lineWidth = 1.6 / k;
+        ctx.setLineDash([4 / k, 3 / k]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(px - 5, py);
+        ctx.lineTo(px + 5, py);
+        ctx.moveTo(px, py - 5);
+        ctx.lineTo(px, py + 5);
+        ctx.strokeStyle = withAlpha(colors.accent, 0.95);
+        ctx.lineWidth = 1.8 / k;
+        ctx.stroke();
+      }
     }
 
     sim.nodes.forEach((n) => {
       const selected = hlId && n.note_id === hlId;
       const active = !dimming || neighborIds.has(n.id);
-      const r = n.resolved ? (selected ? 9 : 7) : 5;
+      const r = n.dr + (selected ? 2 : 0);
+      if (r <= 0.2) return;
+      const hovered = hover && hover.id === n.id;
 
-      ctx.beginPath();
-      ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
-      if (!n.resolved) {
-        ctx.fillStyle = withAlpha(colors.muted, active ? 0.35 : 0.12);
-        ctx.fill();
-        ctx.strokeStyle = withAlpha(colors.muted, active ? 0.9 : 0.3);
-        ctx.lineWidth = 1.2 / sim.transform.k;
-        ctx.setLineDash([3 / sim.transform.k, 3 / sim.transform.k]);
+      if (selected) {
+        const pulse = (now % 1800) / 1800;
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r + 4 + pulse * 14, 0, Math.PI * 2);
+        ctx.strokeStyle = withAlpha(colors.accent, 0.5 * (1 - pulse));
+        ctx.lineWidth = 2 / k;
         ctx.stroke();
-        ctx.setLineDash([]);
-      } else {
-        ctx.fillStyle = selected
-          ? colors.accent
-          : active
-            ? colors.accentDim
-            : withAlpha(colors.accentDim, 0.25);
-        ctx.fill();
-        if (selected || (hover && hover.id === n.id)) {
-          ctx.strokeStyle = colors.text;
-          ctx.lineWidth = 1.5 / sim.transform.k;
-          ctx.stroke();
-        }
       }
 
-      const showLabel =
-        sim.transform.k > 0.55 || selected || (hover && hover.id === n.id) || sim.nodes.length < 18;
-      if (showLabel && active) {
-        ctx.font = `${12 / sim.transform.k}px "Segoe UI", system-ui, sans-serif`;
-        ctx.fillStyle = n.resolved ? withAlpha(colors.text, 0.94) : withAlpha(colors.muted, 0.9);
+      ctx.save();
+      ctx.globalAlpha = n.fade;
+      if (n.resolved) {
+        ctx.shadowColor =
+          selected || hovered ? withAlpha(colors.accent, 0.75) : "rgba(10, 16, 40, 0.4)";
+        ctx.shadowBlur = (selected || hovered ? 22 : 12) * dpr;
+        ctx.shadowOffsetY = (selected || hovered ? 0 : 4) * dpr;
+        const grad = ctx.createRadialGradient(
+          n.x - r * 0.35, n.y - r * 0.4, r * 0.1, n.x, n.y, r
+        );
+        if (selected) {
+          grad.addColorStop(0, "rgba(255,255,255,0.85)");
+          grad.addColorStop(0.35, colors.accent);
+          grad.addColorStop(1, colors.accentDim);
+        } else if (active) {
+          grad.addColorStop(0, colors.accent);
+          grad.addColorStop(1, colors.accentDim);
+        } else {
+          grad.addColorStop(0, withAlpha(colors.accent, 0.3));
+          grad.addColorStop(1, withAlpha(colors.accentDim, 0.3));
+        }
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = grad;
+        ctx.fill();
+        ctx.shadowColor = "transparent";
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+        ctx.strokeStyle = withAlpha("#ffffff", active ? 0.38 : 0.12);
+        ctx.lineWidth = 1.2 / k;
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(n.x, n.y, r, 0, Math.PI * 2);
+        ctx.fillStyle = withAlpha(colors.muted, active ? 0.28 : 0.1);
+        ctx.fill();
+        ctx.strokeStyle = withAlpha(colors.muted, active ? 0.9 : 0.3);
+        ctx.lineWidth = 1.3 / k;
+        ctx.setLineDash([3 / k, 3 / k]);
+        ctx.lineDashOffset = (-now / 120) / k;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.restore();
+
+      const showLabel = k > 0.55 || selected || hovered || sim.nodes.length < 18;
+      if (showLabel && active && n.fade > 0.5) {
+        const fs = 12 + Math.min(3, n.out * 0.5);
+        ctx.font = `${n.out > 0 ? 600 : 500} ${fs / k}px "Segoe UI", system-ui, sans-serif`;
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
-        const label =
-          n.title.length > 28 ? n.title.slice(0, 27) + "…" : n.title;
-        ctx.fillText(label, n.x, n.y + r + 4 / sim.transform.k);
+        const label = n.title.length > 28 ? n.title.slice(0, 27) + "…" : n.title;
+        const ty = n.y + r + 5 / k;
+        ctx.save();
+        ctx.globalAlpha = n.fade;
+        ctx.shadowColor = withAlpha(colors.accent, 0.0);
+        ctx.lineJoin = "round";
+        ctx.lineWidth = 3.5 / k;
+        ctx.strokeStyle = withAlpha(colors.bg, 0.8);
+        ctx.strokeText(label, n.x, ty);
+        ctx.fillStyle = n.resolved ? withAlpha(colors.text, 0.96) : withAlpha(colors.muted, 0.95);
+        ctx.fillText(label, n.x, ty);
+        ctx.restore();
       }
     });
 
@@ -924,7 +1367,13 @@
       const target = findNodeAt(p.x, p.y, size);
       const source = sim.linkFrom;
       sim.linkFrom = null;
-      if (target && target.id !== source.id) createDirectLink(source, target);
+      if (target && target.id !== source.id) {
+        createDirectLink(source, target);
+      } else if (!target) {
+        const world = screenToWorld(p.x, p.y, size);
+        const far = Math.hypot(world.x - source.x, world.y - source.y) > source.r + 24 / sim.transform.k;
+        if (far) createLinkedNote(source, world);
+      }
     }
     if (sim.dragNode) {
       const node = sim.dragNode;
@@ -994,13 +1443,11 @@
   const importBtn = document.getElementById("kg-import-todo");
   if (importBtn && urls.importTodo) {
     importBtn.addEventListener("click", async () => {
-      if (
-        !confirm(
-          "Импортировать проекты и задачи из TO-DO в граф знаний?\nСуществующие заметки с теми же названиями будут обновлены."
-        )
-      ) {
-        return;
-      }
+      const ok = await uiConfirm(
+        "Импортировать проекты и задачи из TO-DO в граф знаний?\nСуществующие заметки с теми же названиями будут обновлены.",
+        { okText: "Импортировать", danger: false }
+      );
+      if (!ok) return;
       importBtn.disabled = true;
       try {
         const res = await fetch(urls.importTodo, {
@@ -1065,6 +1512,7 @@
   renderNoteList();
   requestAnimationFrame(draw);
   setTimeout(fitView, 50);
+  setTimeout(fitView, 1400);
   window.addEventListener("resize", () => {
     /* canvas resizes each frame */
   });

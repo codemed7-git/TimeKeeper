@@ -131,6 +131,18 @@
               </svg>
               <span class="app-sidebar__label">Трекер</span>
             </a>
+            <a
+              href="{{ url_for('tracker_home') }}"
+              class="tracker-mini"
+              id="tracker-mini"
+              data-active-url="{{ url_for('tracker_active_item') }}"
+              data-pause-url="{{ url_for('tracker_pause_item', item_id=111111) }}"
+              hidden
+            >
+              <span class="tracker-mini__time" id="tracker-mini-time">0:00</span>
+              <span class="tracker-mini__title" id="tracker-mini-title"></span>
+              <span class="tracker-mini__bar"><span id="tracker-mini-bar"></span></span>
+            </a>
           </li>
           <li data-nav-key="networking">
             <a
@@ -452,6 +464,8 @@
       setInterval(tick, 250);
     })();
   </script>
+  <script src="{{ url_for('static', filename='ui.js') }}"></script>
+  <script src="{{ url_for('static', filename='tracker-mini.js') }}"></script>
   <script src="{{ url_for('static', filename='settings.js') }}"></script>
   {% block scripts %}{% endblock %}
 </body>

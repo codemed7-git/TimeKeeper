@@ -21,12 +21,16 @@
   let currentItemTitle = "";
 
   if (deleteBtn) {
-    deleteBtn.addEventListener("click", () => {
+    deleteBtn.addEventListener("click", async () => {
       if (!currentDeleteUrl) return;
-      if (!confirm(`Удалить задачу «${currentItemTitle}» вместе со всей историей?`)) return;
+      const deleteUrl = currentDeleteUrl;
+      const ok = await uiConfirm(`Удалить задачу «${currentItemTitle}» вместе со всей историей?`, {
+        okText: "Удалить",
+      });
+      if (!ok) return;
       const deleteForm = document.createElement("form");
       deleteForm.method = "post";
-      deleteForm.action = currentDeleteUrl;
+      deleteForm.action = deleteUrl;
       document.body.appendChild(deleteForm);
       deleteForm.submit();
     });
@@ -419,6 +423,7 @@
       applyHourglassItem(result.item);
       (result.paused_items || []).forEach(applyHourglassItem);
       updateSummary(result.summary);
+      document.dispatchEvent(new CustomEvent("tracker:changed"));
     } catch (error) {
       window.alert(error.message || "Не удалось сохранить");
     } finally {
@@ -453,6 +458,7 @@
       byId.set(id, result.item);
       applyHourglassItem(result.item);
       updateSummary(result.summary);
+      document.dispatchEvent(new CustomEvent("tracker:changed"));
     } catch (error) {
       window.alert(error.message || "Не удалось сохранить");
     } finally {
@@ -468,8 +474,8 @@
         : replaceId(root.dataset.startUrl, id);
       hourglassAction(card, url);
     });
-    card.querySelector("[data-hourglass-reset]")?.addEventListener("click", () => {
-      if (!confirm("Сбросить сегодняшний расход времени?")) return;
+    card.querySelector("[data-hourglass-reset]")?.addEventListener("click", async () => {
+      if (!(await uiConfirm("Сбросить сегодняшний расход времени?", { okText: "Сбросить" }))) return;
       hourglassAction(card, replaceId(root.dataset.resetUrl, id));
     });
     card.querySelector("[data-hourglass-complete]")?.addEventListener("click", () => {

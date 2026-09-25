@@ -38,6 +38,16 @@
     openModal(modalId);
   });
 
+  /* Double-click on the empty area of a column opens the new-card dialog. */
+  document.addEventListener("dblclick", (event) => {
+    const zone = event.target.closest("[data-drop-zone]");
+    if (!zone || event.target.closest(".kanban-card")) return;
+    const column = zone.closest(".kanban-column");
+    if (!column || column.classList.contains("is-collapsed")) return;
+    const addBtn = column.querySelector(".kanban-column__add-card");
+    if (addBtn) addBtn.click();
+  });
+
   document.addEventListener("click", (event) => {
     const el = event.target.closest("[data-close-modal]");
     if (el) closeModal(el);
@@ -154,6 +164,18 @@
           refreshSubboard();
         })
         .catch(() => window.alert("Не удалось сохранить"));
+    });
+  });
+
+  /* Enter in the note field saves the card; Shift+Enter inserts a newline. */
+  ["form-new-card", "form-edit-card"].forEach((id) => {
+    const form = document.getElementById(id);
+    const note = form && form.querySelector("textarea");
+    if (!note) return;
+    note.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      if (form.reportValidity()) form.requestSubmit();
     });
   });
 
@@ -390,6 +412,60 @@
     },
     { passive: false }
   );
+
+  /* ---------- Reordering columns by dragging the header handle ---------- */
+
+  let draggedColumn = null;
+
+  document.addEventListener("dragstart", (event) => {
+    const handle = event.target.closest && event.target.closest(".js-column-drag");
+    if (!handle) return;
+    const column = handle.closest(".kanban-column");
+    if (!column) return;
+    draggedColumn = column;
+    column.classList.add("is-column-dragging");
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", "column");
+    event.dataTransfer.setDragImage(column, 20, 20);
+  });
+
+  document.addEventListener(
+    "dragover",
+    (event) => {
+      if (!draggedColumn) return;
+      const target = event.target.closest(".kanban-column");
+      if (!target || target === draggedColumn || target.parentNode !== draggedColumn.parentNode) return;
+      event.preventDefault();
+      const rect = target.getBoundingClientRect();
+      const after = event.clientX > rect.left + rect.width / 2;
+      const ref = after ? target.nextSibling : target;
+      if (ref !== draggedColumn) target.parentNode.insertBefore(draggedColumn, ref);
+    },
+    { passive: false }
+  );
+
+  document.addEventListener("drop", (event) => {
+    if (draggedColumn) event.preventDefault();
+  });
+
+  document.addEventListener("dragend", () => {
+    if (!draggedColumn) return;
+    const column = draggedColumn;
+    draggedColumn = null;
+    column.classList.remove("is-column-dragging");
+    const ids = Array.from(column.parentNode.querySelectorAll(":scope > .kanban-column")).map((el) =>
+      Number(el.dataset.columnId)
+    );
+    fetch(urls.reorderColumns, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Requested-With": "fetch" },
+      body: JSON.stringify({ column_ids: ids }),
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error("reorder failed");
+      })
+      .catch(() => window.location.reload());
+  });
 
   /* ---------- Highlight a just-created card after the page reload ---------- */
 

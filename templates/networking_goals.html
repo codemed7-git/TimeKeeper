@@ -21,7 +21,7 @@
     <details class="card card--collapsible" open>
       <summary class="card-summary"><span class="card-summary__text">{{ s.name }}</span></summary>
       <div class="card-collapsible-body">
-        <form method="post" action="{{ url_for('networking_goal_sector_update', sid=s.id) }}" class="row-form" onsubmit="return confirm('Удалить сектор и цели?');">
+        <form method="post" action="{{ url_for('networking_goal_sector_update', sid=s.id) }}" class="row-form" data-confirm="Удалить сектор и цели?">
           <button class="btn btn--sm btn--danger" name="delete" value="1">Удалить сектор</button>
         </form>
         {% for g in s.goals %}

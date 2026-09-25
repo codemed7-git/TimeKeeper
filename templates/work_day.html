@@ -69,7 +69,7 @@
       </label>
       <button type="submit" class="btn btn--primary">Сохранить</button>
     </form>
-    <form method="post" action="{{ url_for('work_day_delete', work_day_id=wd.id) }}" class="stack-form card-collapsible-body__danger" onsubmit="return confirm('Удалить этот рабочий день и всё учтённое в нём время?');">
+    <form method="post" action="{{ url_for('work_day_delete', work_day_id=wd.id) }}" class="stack-form card-collapsible-body__danger" data-confirm="Удалить этот рабочий день и всё учтённое в нём время?">
       <button type="submit" class="btn btn--ghost">Удалить этот рабочий день</button>
     </form>
   </div>
@@ -140,7 +140,7 @@
           <button type="submit" class="btn btn--primary" {% if active and timer_on_this_day and active.task_id != t.id %}disabled title="Сначала нажмите «Пауза» у текущей задачи"{% endif %}>Старт</button>
         </form>
         {% endif %}
-        <form method="post" action="{{ url_for('delete_task', work_day_id=wd.id, task_id=t.id) }}" class="inline-form" onsubmit="return confirm('Удалить задачу и сессии по ней в этом дне?');">
+        <form method="post" action="{{ url_for('delete_task', work_day_id=wd.id, task_id=t.id) }}" class="inline-form" data-confirm="Удалить задачу и сессии по ней в этом дне?">
           <button type="submit" class="btn btn--ghost">Удалить</button>
         </form>
       </div>

@@ -136,7 +136,7 @@
           · {{ fmt_created(run.created_at) }}
         </span>
       </div>
-      <form method="post" action="{{ url_for('timer_delete_run', run_id=run.id) }}" class="inline-form" onsubmit="return confirm('Удалить запись?');">
+      <form method="post" action="{{ url_for('timer_delete_run', run_id=run.id) }}" class="inline-form" data-confirm="Удалить запись?">
         <button type="submit" class="btn btn--ghost btn--sm">Удалить</button>
       </form>
     </li>

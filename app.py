@@ -3212,6 +3212,25 @@ def todo_collapse_column(column_id: int):
     return redirect(url_for("todo_project_view", project_id=col["project_id"]))
 
 
+@app.post("/todo/columns/reorder")
+def todo_reorder_columns():
+    data = request.get_json(silent=True) or {}
+    try:
+        ids = [int(x) for x in data.get("column_ids") or []]
+    except (TypeError, ValueError):
+        abort(400)
+    if not ids or len(set(ids)) != len(ids):
+        abort(400)
+    conn = get_db()
+    for order, column_id in enumerate(ids):
+        conn.execute(
+            "UPDATE todo_columns SET sort_order = ? WHERE id = ?",
+            (order, column_id),
+        )
+    conn.commit()
+    return jsonify({"ok": True})
+
+
 @app.post("/todo/columns/<int:column_id>/cards")
 def todo_create_card(column_id: int):
     title = (request.form.get("title") or "").strip()
@@ -3665,6 +3684,10 @@ def api_knowledge_update_note(note_id: int):
         note = get_knowledge_note(conn, note_id)
         return jsonify({"note": note, "graph": build_knowledge_graph(conn)})
 
+    old_title = conn.execute(
+        "SELECT title FROM knowledge_notes WHERE id = ?", (note_id,)
+    ).fetchone()["title"]
+
     updates.append("updated_at = ?")
     values.append(iso(utc_now()))
     values.append(note_id)
@@ -3675,6 +3698,33 @@ def api_knowledge_update_note(note_id: int):
 
     if body is not None:
         rebuild_note_links(conn, note_id, body)
+    if title is not None and title != old_title:
+        # Rename: rewrite [[old title]] in notes that link here, so links don't go dangling.
+        pattern = re.compile(
+            r"\[\[\s*" + re.escape(old_title) + r"\s*(#[^\]|]*)?(\|[^\]]*)?\s*\]\]",
+            re.IGNORECASE,
+        )
+        sources = conn.execute(
+            "SELECT DISTINCT source_id FROM knowledge_links WHERE target_id = ?",
+            (note_id,),
+        ).fetchall()
+        for src in sources:
+            src_id = src["source_id"]
+            if src_id == note_id:
+                continue
+            src_body = conn.execute(
+                "SELECT body FROM knowledge_notes WHERE id = ?", (src_id,)
+            ).fetchone()["body"]
+            new_body = pattern.sub(
+                lambda m: "[[" + title + (m.group(1) or "") + (m.group(2) or "") + "]]",
+                src_body,
+            )
+            if new_body != src_body:
+                conn.execute(
+                    "UPDATE knowledge_notes SET body = ?, updated_at = ? WHERE id = ?",
+                    (new_body, iso(utc_now()), src_id),
+                )
+                rebuild_note_links(conn, src_id, new_body)
     if title is not None:
         conn.execute(
             "UPDATE knowledge_links SET target_id = NULL WHERE target_id = ?",
@@ -3705,21 +3755,36 @@ def api_knowledge_update_note(note_id: int):
 def api_knowledge_delete_note(note_id: int):
     conn = get_db()
     row = conn.execute(
-        "SELECT id, title_norm FROM knowledge_notes WHERE id = ?",
+        "SELECT id, title, title_norm FROM knowledge_notes WHERE id = ?",
         (note_id,),
     ).fetchone()
     if not row:
         abort(404)
-    conn.execute(
-        """
-        UPDATE knowledge_links
-        SET target_id = NULL
-        WHERE target_id = ?
-        """,
-        (note_id,),
+    # Strip [[deleted title]] from the notes that linked to it, so no dangling node is left.
+    pattern = re.compile(
+        r"\[\[\s*" + re.escape(row["title"]) + r"\s*(#[^\]|]*)?(\|[^\]]*)?\s*\]\]",
+        re.IGNORECASE,
     )
+    sources = conn.execute(
+        "SELECT DISTINCT source_id FROM knowledge_links WHERE target_id = ?",
+        (note_id,),
+    ).fetchall()
     conn.execute("DELETE FROM knowledge_links WHERE source_id = ?", (note_id,))
     conn.execute("DELETE FROM knowledge_notes WHERE id = ?", (note_id,))
+    for src in sources:
+        src_id = src["source_id"]
+        if src_id == note_id:
+            continue
+        src_body = conn.execute(
+            "SELECT body FROM knowledge_notes WHERE id = ?", (src_id,)
+        ).fetchone()["body"]
+        new_body = re.sub(r"\n{3,}", "\n\n", pattern.sub("", src_body)).strip()
+        if new_body != src_body:
+            conn.execute(
+                "UPDATE knowledge_notes SET body = ?, updated_at = ? WHERE id = ?",
+                (new_body, iso(utc_now()), src_id),
+            )
+        rebuild_note_links(conn, src_id, new_body)
     conn.commit()
     return jsonify({"ok": True, "graph": build_knowledge_graph(conn)})
 
@@ -4239,6 +4304,34 @@ def _tracker_hourglass_response(conn, item_id: int, paused_ids: list[int]) -> di
             "best_streak": dashboard["best_streak"],
         },
     }
+
+
+@app.get("/tracker/active")
+def tracker_active_item():
+    """The currently running countdown task, for the sidebar widget on every page."""
+    conn = get_db()
+    row = conn.execute(
+        """
+        SELECT id, title, budget_seconds, running_since FROM tracker_items
+        WHERE task_type = 'hourglass' AND running_since IS NOT NULL AND archived = 0
+        ORDER BY running_since DESC LIMIT 1
+        """
+    ).fetchone()
+    if not row:
+        return jsonify({"active": None})
+    today = datetime.now().astimezone().date()
+    spent = _tracker_entries(conn, row["id"], today, today).get(today.isoformat(), 0)
+    return jsonify(
+        {
+            "active": {
+                "id": row["id"],
+                "title": row["title"],
+                "budget_seconds": int(row["budget_seconds"] or 0),
+                "remaining_seconds": max(0, int(row["budget_seconds"] or 0) - spent),
+                "running_since": row["running_since"],
+            }
+        }
+    )
 
 
 @app.post("/tracker/items/<int:item_id>/start")

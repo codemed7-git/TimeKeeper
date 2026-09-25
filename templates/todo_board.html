@@ -15,7 +15,7 @@
   <div class="todo-board-header__actions">
     <button type="button" class="btn btn--ghost btn--sm" data-open-modal="modal-new-column">Новая колонка</button>
     <button type="button" class="btn btn--ghost btn--sm" data-open-modal="modal-edit-project">Переименовать</button>
-    <form method="post" action="{{ url_for('todo_delete_project', project_id=project.id) }}" onsubmit="return confirm('Удалить проект «{{ project.title }}» и все задачи?');">
+    <form method="post" action="{{ url_for('todo_delete_project', project_id=project.id) }}" data-confirm="Удалить проект «{{ project.title }}» и все задачи?">
       <button type="submit" class="btn btn--danger btn--sm">Удалить</button>
     </form>
   </div>
@@ -150,6 +150,7 @@
 <script>
   window.TODO_URLS = {
     moveCard: {{ url_for('todo_move_card')|tojson }},
+    reorderColumns: {{ url_for('todo_reorder_columns')|tojson }},
     createCard: {{ url_for('todo_create_card', column_id=111111)|tojson }}.replace('111111', '__ID__'),
     updateCard: {{ url_for('todo_update_card', card_id=111111)|tojson }}.replace('111111', '__ID__'),
     updateColumn: {{ url_for('todo_update_column', column_id=111111)|tojson }}.replace('111111', '__ID__'),

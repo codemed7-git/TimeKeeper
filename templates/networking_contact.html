@@ -16,7 +16,7 @@
     <form method="post" action="{{ url_for('networking_contact_archive', contact_id=c.id) }}" class="inline-form">
       <button class="btn btn--ghost btn--sm" type="submit">{% if c.archived_at %}Вернуть из архива{% else %}В архив{% endif %}</button>
     </form>
-    <form method="post" action="{{ url_for('networking_contact_delete', contact_id=c.id) }}" class="inline-form" onsubmit="return confirm('Удалить контакт безвозвратно?');">
+    <form method="post" action="{{ url_for('networking_contact_delete', contact_id=c.id) }}" class="inline-form" data-confirm="Удалить контакт безвозвратно?">
       <button class="btn btn--danger btn--sm" type="submit">Удалить</button>
     </form>
   </div>
@@ -229,7 +229,7 @@
     {% for d in dates %}
     <li class="nw-list__row">
       <span>{{ d.title or nw_date_kinds.get(d.kind, d.kind) }} — {{ '%02d'|format(d.day) }}.{{ '%02d'|format(d.month) }}{% if d.year %} {{ d.year }}{% endif %} · упреждение {{ d.lead_days }}</span>
-      <form method="post" action="{{ url_for('networking_date_update', date_id=d.id) }}" class="inline-form" onsubmit="return confirm('Удалить дату?');">
+      <form method="post" action="{{ url_for('networking_date_update', date_id=d.id) }}" class="inline-form" data-confirm="Удалить дату?">
         <button class="btn btn--sm btn--ghost" name="delete" value="1">Удалить</button>
       </form>
     </li>

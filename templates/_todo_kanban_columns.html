@@ -7,6 +7,7 @@
 >
   <div class="kanban-column__header">
     <div class="kanban-column__header-top">
+      <span class="kanban-column__drag js-column-drag" draggable="true" title="Перетащить колонку" aria-label="Изменить порядок колонки">⠿</span>
       <form
         method="post"
         action="{{ url_for('todo_collapse_column', column_id=column.id) }}"
@@ -39,7 +40,7 @@
           method="post"
           action="{{ url_for('todo_delete_column', column_id=column.id) }}"
           class="kanban-column__delete"
-          onsubmit="return confirm('Удалить колонку «{{ column.title }}» и все её задачи?');"
+          data-confirm="Удалить колонку «{{ column.title }}» и все её задачи?"
         >
           <button type="submit" class="kanban-icon-btn kanban-icon-btn--header" title="Удалить колонку">×</button>
         </form>
@@ -66,7 +67,7 @@
       {% endif %}
       <div class="kanban-card__actions">
         <button type="button" class="kanban-icon-btn kanban-icon-btn--sm js-edit-card" title="Редактировать">✎</button>
-        <form method="post" action="{{ url_for('todo_delete_card', card_id=card.id) }}" class="js-delete-card-form" onsubmit="return confirm('Удалить задачу?');">
+        <form method="post" action="{{ url_for('todo_delete_card', card_id=card.id) }}" class="js-delete-card-form" data-confirm="Удалить задачу?">
           <button type="submit" class="kanban-icon-btn kanban-icon-btn--sm" title="Удалить">×</button>
         </form>
       </div>

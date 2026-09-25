@@ -6,7 +6,7 @@
     <h1 class="title">{{ org.name }}</h1>
     <p class="subtitle muted"><a class="inline-link" href="{{ url_for('networking_orgs') }}">← Все организации</a></p>
   </div>
-  <form method="post" action="{{ url_for('networking_org_update', org_id=org.id) }}" onsubmit="return confirm('Удалить организацию?');">
+  <form method="post" action="{{ url_for('networking_org_update', org_id=org.id) }}" data-confirm="Удалить организацию?">
     <button class="btn btn--danger btn--sm" name="delete" value="1">Удалить</button>
   </form>
 </header>

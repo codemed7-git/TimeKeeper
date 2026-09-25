@@ -111,7 +111,7 @@
       });
       const data = await res.json().catch(() => ({}));
       if (data.decision === "drop") {
-        if (confirm("Отпустить: архивировать контакт?")) {
+        if (await uiConfirm("Отпустить: архивировать контакт?", { okText: "Архивировать", danger: false })) {
           await fetch(`/networking/contacts/${id}/archive`, {
             method: "POST",
             headers: { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" },

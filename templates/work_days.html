@@ -121,7 +121,7 @@
         <li class="work-day-card">
           <div class="work-day-card__head">
             <a href="{{ url_for('work_day_view', work_day_id=d.id) }}" class="work-day-card__title">{{ d.title }}</a>
-            <form method="post" action="{{ url_for('work_day_delete', work_day_id=d.id) }}" class="inline-form" onsubmit="return confirm('Удалить этот рабочий день и всё учтённое в нём время?');">
+            <form method="post" action="{{ url_for('work_day_delete', work_day_id=d.id) }}" class="inline-form" data-confirm="Удалить этот рабочий день и всё учтённое в нём время?">
               <button type="submit" class="btn btn--ghost btn--sm btn--danger-text">Удалить</button>
             </form>
           </div>

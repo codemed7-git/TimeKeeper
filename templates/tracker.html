@@ -191,7 +191,7 @@
           <form method="post" action="{{ url_for('tracker_archive_item', item_id=item.id) }}">
             <button type="submit" class="btn btn--ghost btn--sm">{{ 'Вернуть' if item.archived else 'В архив' }}</button>
           </form>
-          <form method="post" action="{{ url_for('tracker_delete_item', item_id=item.id) }}" onsubmit="return confirm('Удалить задачу «{{ item.title }}» вместе со всей историей?');">
+          <form method="post" action="{{ url_for('tracker_delete_item', item_id=item.id) }}" data-confirm="Удалить задачу «{{ item.title }}» вместе со всей историей?">
             <button type="submit" class="btn btn--danger-text btn--sm">Удалить</button>
           </form>
         </div>
