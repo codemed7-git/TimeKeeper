@@ -3074,6 +3074,60 @@ def todo_project_view(project_id: int):
     )
 
 
+def _md_inline(text: str) -> str:
+    return " ".join((text or "").split())
+
+
+def _md_column(column: dict, level: int = 2) -> list[str]:
+    lines = [f"{'#' * level} {_md_inline(column['title']) or 'Без названия'}", ""]
+    for card in column["cards"]:
+        lines.append(f"- {_md_inline(card['title'])}")
+        for note_line in (card["note"] or "").strip().splitlines():
+            if note_line.strip():
+                lines.append(f"  {note_line.strip()}")
+    if not column["cards"]:
+        lines.append("_Нет задач_")
+    lines.append("")
+    return lines
+
+
+def _markdown_response(text: str, name: str) -> Response:
+    safe = re.sub(r'[\\/:*?"<>|\r\n]+', "_", name).strip() or "tasks"
+    ascii_name = re.sub(r"[^A-Za-z0-9._-]+", "_", safe.encode("ascii", "ignore").decode()).strip("_") or "tasks"
+    from urllib.parse import quote
+    return Response(
+        text,
+        mimetype="text/markdown",
+        headers={
+            "Content-Disposition": f"attachment; filename=\"{ascii_name}.md\"; filename*=UTF-8''{quote(safe)}.md"
+        },
+    )
+
+
+@app.get("/todo/projects/<int:project_id>/export.md")
+def todo_export_project(project_id: int):
+    conn = get_db()
+    board = get_todo_board(conn, project_id)
+    if not board:
+        abort(404)
+    lines = [f"# {_md_inline(board['project']['title'])}", ""]
+    for column in board["columns"]:
+        lines += _md_column(column)
+    return _markdown_response("\n".join(lines), board["project"]["title"])
+
+
+@app.get("/todo/columns/<int:column_id>/export.md")
+def todo_export_column(column_id: int):
+    conn = get_db()
+    col = conn.execute(
+        "SELECT id, title FROM todo_columns WHERE id = ?", (column_id,)
+    ).fetchone()
+    if not col:
+        abort(404)
+    column = _todo_columns_with_cards(conn, "id = ?", column_id)[0]
+    return _markdown_response("\n".join(_md_column(column, 1)), col["title"])
+
+
 @app.post("/todo/projects/<int:project_id>/update")
 def todo_update_project(project_id: int):
     conn = get_db()
