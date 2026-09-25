@@ -36,6 +36,12 @@
           class="kanban-icon-btn kanban-icon-btn--header js-edit-column"
           title="Переименовать колонку"
         >✎</button>
+        <a
+          href="{{ url_for('todo_export_column', column_id=column.id) }}"
+          class="kanban-icon-btn kanban-icon-btn--header"
+          title="Экспорт колонки в .md"
+          download
+        >⤓</a>
         <form
           method="post"
           action="{{ url_for('todo_delete_column', column_id=column.id) }}"
