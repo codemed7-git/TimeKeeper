@@ -3,11 +3,27 @@
   const urls = window.TODO_URLS;
   let draggedCard = null;
 
+  /* Grow the textarea to fit its text (capped by CSS max-height, then it scrolls). */
+  function autosizeTextarea(textarea) {
+    textarea.style.height = "auto";
+    const max = parseFloat(getComputedStyle(textarea).maxHeight) || Infinity;
+    const needed = textarea.scrollHeight + textarea.offsetHeight - textarea.clientHeight;
+    textarea.style.height = Math.min(needed, max) + "px";
+    textarea.style.overflowY = needed > max ? "auto" : "hidden";
+  }
+
+  document.addEventListener("input", (event) => {
+    if (event.target.matches && event.target.matches("textarea.js-autosize")) {
+      autosizeTextarea(event.target);
+    }
+  });
+
   function openModal(id) {
     const el = document.getElementById(id);
     if (!el) return;
     el.hidden = false;
     document.body.classList.add("modal-open");
+    el.querySelectorAll("textarea.js-autosize").forEach(autosizeTextarea);
     const focusEl = el.querySelector("input, textarea");
     if (focusEl) {
       setTimeout(() => focusEl.focus(), 0);
@@ -46,6 +62,16 @@
     if (!column || column.classList.contains("is-collapsed")) return;
     const addBtn = column.querySelector(".kanban-column__add-card");
     if (addBtn) addBtn.click();
+  });
+
+  /* Double-click on a card opens its edit dialog. */
+  document.addEventListener("dblclick", (event) => {
+    const card = event.target.closest(".kanban-card");
+    if (!card || event.target.closest("button, a, form, input, textarea")) return;
+    const editBtn = card.querySelector(".js-edit-card");
+    if (!editBtn) return;
+    window.getSelection()?.removeAllRanges();
+    editBtn.click();
   });
 
   document.addEventListener("click", (event) => {

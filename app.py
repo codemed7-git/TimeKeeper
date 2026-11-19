@@ -3074,6 +3074,47 @@ def todo_project_view(project_id: int):
     )
 
 
+@app.get("/api/todo/version")
+def api_todo_version():
+    """Отпечаток всех данных TO-DO: меняется при любом изменении (для автообновления страницы)."""
+    conn = get_db()
+    h = hashlib.sha1()
+    for sql in (
+        "SELECT id, title, note, sort_order, archived FROM todo_projects ORDER BY id",
+        "SELECT id, project_id, title, color_key, sort_order, collapsed, parent_card_id FROM todo_columns ORDER BY id",
+        "SELECT id, column_id, title, note, sort_order FROM todo_cards ORDER BY id",
+    ):
+        for row in conn.execute(sql):
+            h.update(repr(tuple(row)).encode("utf-8"))
+        h.update(b"|")
+    resp = jsonify({"version": h.hexdigest()})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.get("/api/todo/projects")
+def api_todo_projects():
+    include_archived = request.args.get("archived") == "1"
+    return jsonify(list_todo_projects(get_db(), include_archived=include_archived))
+
+
+@app.get("/api/todo/projects/<int:project_id>")
+def api_todo_project(project_id: int):
+    board = get_todo_board(get_db(), project_id)
+    if not board:
+        abort(404)
+    return jsonify(board)
+
+
+@app.get("/api/todo/cards/<int:card_id>/subboard")
+def api_todo_card_subboard(card_id: int):
+    conn = get_db()
+    if not conn.execute("SELECT 1 FROM todo_cards WHERE id = ?", (card_id,)).fetchone():
+        abort(404)
+    columns = _todo_columns_with_cards(conn, "parent_card_id = ?", card_id)
+    return jsonify({"card_id": card_id, "columns": columns})
+
+
 def _md_inline(text: str) -> str:
     return " ".join((text or "").split())
 

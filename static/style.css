@@ -933,6 +933,11 @@ body.modal-open {
   display: none;
 }
 
+textarea.js-autosize {
+  resize: none;
+  max-height: 60vh;
+}
+
 .modal__backdrop {
   position: absolute;
   inset: 0;
@@ -942,7 +947,8 @@ body.modal-open {
 
 .modal__dialog {
   position: relative;
-  width: min(100%, 480px);
+  width: min(100%, 1000px);
+  height: min-content;
   max-height: calc(100vh - 2rem);
   overflow-y: auto;
   background: var(--card);

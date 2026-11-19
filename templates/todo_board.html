@@ -41,7 +41,7 @@
       </label>
       <label class="field">
         <span class="field-label">Заметка</span>
-        <textarea name="note" class="input" rows="3"></textarea>
+        <textarea name="note" class="input js-autosize" rows="3"></textarea>
       </label>
       <div class="modal__actions">
         <button type="button" class="btn btn--ghost" data-close-modal>Отмена</button>
@@ -63,7 +63,7 @@
       </label>
       <label class="field">
         <span class="field-label">Заметка</span>
-        <textarea name="note" id="edit-card-note" class="input" rows="3"></textarea>
+        <textarea name="note" id="edit-card-note" class="input js-autosize" rows="3"></textarea>
       </label>
       <div class="modal__actions">
         <button type="button" class="btn btn--ghost" data-close-modal>Отмена</button>
@@ -161,4 +161,5 @@
   };
 </script>
 <script src="{{ url_for('static', filename='todo.js') }}"></script>
+<script src="{{ url_for('static', filename='todo-live.js') }}"></script>
 {% endblock %}
