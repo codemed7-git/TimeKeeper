@@ -1,0 +1,43 @@
+<div class="modal" id="modal-finance-add" hidden>
+  <div class="modal__backdrop" data-close-modal></div>
+  <div class="modal__dialog" role="dialog" aria-modal="true" aria-labelledby="modal-finance-add-title" tabindex="-1">
+    <button type="button" class="modal__close" data-close-modal aria-label="Закрыть">&times;</button>
+    <h2 class="modal__title" id="modal-finance-add-title">Новый расход</h2>
+    <form method="post" action="{{ url_for('finance_expense_create') }}" class="stack-form" id="finance-add-form">
+      <input type="hidden" name="next" value="{{ request.full_path if request.query_string else request.path }}">
+      <label class="field">
+        <span class="field__label">Сумма</span>
+        <input class="input" type="text" name="amount" inputmode="decimal" placeholder="500 или 500,50" required autofocus>
+      </label>
+      <label class="field">
+        <span class="field__label">Дата</span>
+        <input class="input" type="date" name="expense_date" value="{{ today }}" required>
+      </label>
+      <label class="field">
+        <span class="field__label">Группа</span>
+        <select class="input" id="finance-add-parent" data-finance-parent>
+          <option value="">Все группы</option>
+          {% for p in parents %}
+          <option value="{{ p.id }}">{{ p.emoji }} {{ p.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        <span class="field__label">Категория</span>
+        <select class="input" name="subcategory_id" id="finance-add-sub" data-finance-sub required>
+          {% for s in subs %}
+          <option value="{{ s.id }}" data-parent="{{ s.parent_id }}">{{ s.parent_label }} — {{ s.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        <span class="field__label">Описание</span>
+        <input class="input" type="text" name="description" placeholder="Необязательно">
+      </label>
+      <div class="modal__actions">
+        <button type="button" class="btn btn--ghost" data-close-modal>Отмена</button>
+        <button type="submit" class="btn btn--primary">Сохранить</button>
+      </div>
+    </form>
+  </div>
+</div>

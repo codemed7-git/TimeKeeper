@@ -1,0 +1,5 @@
+<nav class="app-nav app-nav--sub" aria-label="Финансы">
+  <a href="{{ url_for('finance_home') }}" class="app-nav__link{% if ep == 'finance_home' %} is-active{% endif %}">Дашборд</a>
+  <a href="{{ url_for('finance_expenses') }}" class="app-nav__link{% if ep == 'finance_expenses' %} is-active{% endif %}">Расходы</a>
+  <a href="{{ url_for('finance_categories') }}" class="app-nav__link{% if ep == 'finance_categories' %} is-active{% endif %}">Категории</a>
+</nav>

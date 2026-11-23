@@ -2,7 +2,8 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1218">
   <title>{% block title %}Учёт времени{% endblock %}</title>
   <script>
     (function () {
@@ -38,9 +39,10 @@
 {% set is_knowledge = ep.startswith('knowledge') %}
 {% set is_tracker = ep.startswith('tracker') %}
 {% set is_networking = ep.startswith('networking') %}
+{% set is_finance = ep.startswith('finance') %}
 {% set is_todo_board = ep == 'todo_project_view' %}
-{% set is_work_days = not is_todo and not is_timer and not is_knowledge and not is_tracker and not is_networking %}
-<body class="{% if is_work_days %}has-active-panel{% endif %}{% if is_todo %} page-todo{% endif %}{% if is_todo_board %} page-todo-board{% endif %}{% if is_knowledge %} page-knowledge{% endif %}{% if is_tracker %} page-tracker{% endif %}{% if is_networking %} page-networking{% endif %}">
+{% set is_work_days = not is_todo and not is_timer and not is_knowledge and not is_tracker and not is_networking and not is_finance %}
+<body class="{% if is_work_days %}has-active-panel{% endif %}{% if is_todo %} page-todo{% endif %}{% if is_todo_board %} page-todo-board{% endif %}{% if is_knowledge %} page-knowledge{% endif %}{% if is_tracker %} page-tracker{% endif %}{% if is_networking %} page-networking{% endif %}{% if is_finance %} page-finance{% endif %}">
   <div class="page">
     <aside class="app-sidebar" id="app-sidebar" aria-label="Навигация">
       <script>
@@ -60,14 +62,14 @@
         <ul class="app-sidebar__links">
           <li data-nav-key="work_days">
             <a
-              href="{% if (is_todo or is_timer or is_knowledge or is_tracker or is_networking) and nav_active_work_day_id %}{{ url_for('work_day_view', work_day_id=nav_active_work_day_id) }}{% else %}{{ url_for('work_days_home') }}{% endif %}"
+              href="{% if (is_todo or is_timer or is_knowledge or is_tracker or is_networking or is_finance) and nav_active_work_day_id %}{{ url_for('work_day_view', work_day_id=nav_active_work_day_id) }}{% else %}{{ url_for('work_days_home') }}{% endif %}"
               class="app-sidebar__link{% if is_work_days %} is-active{% endif %}"
               title="Рабочие дни"
             >
               <svg class="app-sidebar__icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
                 <path fill="currentColor" d="M19 3h-1V2h-2v1H8V2H6v1H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5V8h14v11zm-5-10H7v5h7v-5z"/>
               </svg>
-              <span class="app-sidebar__label">Рабочие дни</span>
+              <span class="app-sidebar__label" data-short="Дни">Рабочие дни</span>
             </a>
           </li>
           <li data-nav-key="todo">
@@ -81,7 +83,7 @@
                 <rect fill="currentColor" x="9.5" y="4" width="5" height="10" rx="1.2"/>
                 <rect fill="currentColor" x="16" y="4" width="5" height="13" rx="1.2"/>
               </svg>
-              <span class="app-sidebar__label">TO-DO</span>
+              <span class="app-sidebar__label" data-short="TO-DO">TO-DO</span>
             </a>
           </li>
           <li data-nav-key="timer">
@@ -93,7 +95,7 @@
               <svg class="app-sidebar__icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
                 <path fill="currentColor" d="M15 1H9v2h6V1zm-4 13h2V8h-2v6zm8.03-6.61l1.42-1.42c.39-.39.39-1.02 0-1.41l-2.12-2.12c-.39-.39-1.02-.39-1.41 0L15.5 4.5A6.969 6.969 0 0 0 12 4c-3.87 0-7 3.13-7 7s3.13 7 7 7 7-3.13 7-7c0-1.25-.35-2.45-.97-3.61zM12 18c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5z"/>
               </svg>
-              <span class="app-sidebar__label">Таймер</span>
+              <span class="app-sidebar__label" data-short="Таймер">Таймер</span>
             </a>
           </li>
           <li data-nav-key="knowledge">
@@ -117,7 +119,7 @@
                 <circle fill="currentColor" cx="8.5" cy="18.5" r="1.5"/>
                 <circle fill="currentColor" cx="17" cy="17.5" r="1.3"/>
               </svg>
-              <span class="app-sidebar__label">Граф знаний</span>
+              <span class="app-sidebar__label" data-short="Знания">Граф знаний</span>
             </a>
           </li>
           <li data-nav-key="tracker">
@@ -129,7 +131,7 @@
               <svg class="app-sidebar__icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
                 <path fill="currentColor" d="M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2z"/>
               </svg>
-              <span class="app-sidebar__label">Трекер</span>
+              <span class="app-sidebar__label" data-short="Трекер">Трекер</span>
             </a>
             <a
               href="{{ url_for('tracker_home') }}"
@@ -153,7 +155,19 @@
               <svg class="app-sidebar__icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
                 <path fill="currentColor" d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.5 1.6 2.5 3.27 2.5 4.45V19h7v-2.5c0-2.33-4.67-3.5-7-3.5z"/>
               </svg>
-              <span class="app-sidebar__label">Нетворкинг</span>
+              <span class="app-sidebar__label" data-short="Люди">Нетворкинг</span>
+            </a>
+          </li>
+          <li data-nav-key="finance">
+            <a
+              href="{{ url_for('finance_home') }}"
+              class="app-sidebar__link{% if is_finance %} is-active{% endif %}"
+              title="Финансы"
+            >
+              <svg class="app-sidebar__icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+                <path fill="currentColor" d="M11.8 10.9c-2.27-.59-3-1.2-3-2.15 0-1.09 1.01-1.85 2.7-1.85 1.78 0 2.44.85 2.5 2.1h2.21c-.07-1.72-1.12-3.3-3.21-3.81V3h-3v2.16c-1.94.42-3.5 1.68-3.5 3.61 0 2.31 1.91 3.46 4.7 4.13 2.5.6 3 1.48 3 2.41 0 .69-.49 1.79-2.7 1.79-2.06 0-2.87-.92-2.98-2.1h-2.2c.12 2.19 1.76 3.42 3.68 3.83V21h3v-2.15c1.95-.37 3.5-1.5 3.5-3.55 0-2.84-2.43-3.81-4.7-4.4z"/>
+              </svg>
+              <span class="app-sidebar__label" data-short="₽">Финансы</span>
             </a>
           </li>
           {% block app_nav %}{% endblock %}
@@ -193,7 +207,10 @@
       {% if is_networking and ep != 'networking_unlock' %}
         {% include "_networking_tabs.html" %}
       {% endif %}
-      <div class="page-layout{% if is_todo or is_timer or is_knowledge or is_tracker or is_networking %} page-layout--full{% endif %}">
+      {% if is_finance %}
+        {% include "_finance_tabs.html" %}
+      {% endif %}
+      <div class="page-layout{% if is_todo or is_timer or is_knowledge or is_tracker or is_networking or is_finance %} page-layout--full{% endif %}">
       <div class="page-layout__main">
         {% block body %}{% endblock %}
       </div>
@@ -253,6 +270,10 @@
           <label class="settings-checkbox">
             <input type="checkbox" class="settings-checkbox__input" data-nav-toggle="networking">
             <span class="settings-checkbox__label">Нетворкинг</span>
+          </label>
+          <label class="settings-checkbox">
+            <input type="checkbox" class="settings-checkbox__input" data-nav-toggle="finance">
+            <span class="settings-checkbox__label">Финансы</span>
           </label>
         </div>
       </section>

@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+
+{% block title %}Финансы — категории{% endblock %}
+
+{% block body %}
+<main class="finance">
+  <header class="header">
+    <div>
+      <h1 class="title">Категории</h1>
+      <p class="subtitle muted">{{ tree|length }} групп · настройте справочник один раз и дальше выбирайте расходы из списков</p>
+    </div>
+  </header>
+
+  <section class="card finance-category-create">
+    <div class="finance-category-create__head">
+      <h2 class="card-title">Добавить категорию</h2>
+      <p class="muted">Создайте новую группу или добавьте категорию в существующую.</p>
+    </div>
+    <div class="finance-grid finance-grid--cats">
+    <section class="card">
+      <h2 class="card-title">Новая группа</h2>
+      <form method="post" action="{{ url_for('finance_parent_create') }}" class="stack-form">
+        <label class="field">
+          <span class="field__label">Эмодзи</span>
+          <input class="input" type="text" name="emoji" placeholder="📦" maxlength="8">
+        </label>
+        <label class="field">
+          <span class="field__label">Название</span>
+          <input class="input" type="text" name="name" required placeholder="ПРОЧЕЕ">
+        </label>
+        <button type="submit" class="btn btn--primary">Добавить группу</button>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2 class="card-title">Новая подкатегория</h2>
+      <form method="post" action="{{ url_for('finance_sub_create') }}" class="stack-form">
+        <label class="field">
+          <span class="field__label">Группа</span>
+          <select class="input" name="parent_id" required>
+            {% for p in tree %}
+            <option value="{{ p.id }}">{{ p.label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <label class="field">
+          <span class="field__label">Эмодзи</span>
+          <input class="input" type="text" name="emoji" placeholder="💳" maxlength="8">
+        </label>
+        <label class="field">
+          <span class="field__label">Название</span>
+          <input class="input" type="text" name="name" required placeholder="Другое">
+        </label>
+        <button type="submit" class="btn btn--primary">Добавить категорию</button>
+      </form>
+    </section>
+    </div>
+  </section>
+
+  <div class="finance-categories-grid">
+  {% for p in tree %}
+  <section class="card finance-cat-group">
+    <div class="finance-cat-group__head">
+      <h2 class="card-title">{{ p.label }}</h2>
+      <span class="finance-count-badge">{{ p.subs|length }}</span>
+    </div>
+    <ul class="finance-cat-list">
+      {% for s in p.subs %}
+      <li class="finance-cat-list__row">
+        <form method="post" action="{{ url_for('finance_sub_update', sub_id=s.id) }}" class="finance-cat-edit">
+          <input class="input input--sm" type="text" name="emoji" value="{{ s.emoji }}" maxlength="8" aria-label="Эмодзи">
+          <input class="input input--sm" type="text" name="name" value="{{ s.name }}" required aria-label="Название">
+          <button type="submit" class="btn btn--ghost btn--sm">Сохранить</button>
+        </form>
+        <form method="post" action="{{ url_for('finance_sub_delete', sub_id=s.id) }}" data-confirm="Удалить «{{ s.label }}»? Расходы перейдут в Нераспределённые.">
+          <button type="submit" class="btn btn--ghost btn--sm">Удалить</button>
+        </form>
+      </li>
+      {% else %}
+      <li class="muted">Нет подкатегорий</li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endfor %}
+  </div>
+</main>
+{% endblock %}

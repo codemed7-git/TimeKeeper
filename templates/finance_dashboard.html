@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+
+{% block title %}Финансы — дашборд{% endblock %}
+
+{% block body %}
+<main
+  class="finance"
+  id="finance-dashboard"
+  data-parents="{{ chart_parents|tojson|forceescape }}"
+  data-daily="{{ chart_daily|tojson|forceescape }}"
+  data-monthly="{{ chart_monthly|tojson|forceescape }}"
+>
+  <header class="header">
+    <div>
+      <h1 class="title">Финансы</h1>
+      <p class="subtitle muted">Расходы, категории и аналитика — локально, по модели CashFlow</p>
+    </div>
+    <div class="finance-header-actions">
+      <button type="button" class="btn btn--primary" data-finance-focus-add>＋ Расход</button>
+      <a class="btn btn--ghost" href="{{ url_for('finance_export_csv', period=period, start=start, end=end) }}">CSV</a>
+    </div>
+  </header>
+
+  {% include "_finance_quick_add.html" %}
+
+  <form class="finance-period card" method="get" action="{{ url_for('finance_home') }}">
+    <div class="finance-period__tabs" role="group" aria-label="Период">
+      {% for key, label in [('today','Сегодня'),('week','Неделя'),('month','Месяц'),('year','Год'),('all','Всё'),('custom','Диапазон')] %}
+      <label class="finance-period__tab{% if period == key %} is-active{% endif %}">
+        <input type="radio" name="period" value="{{ key }}" {% if period == key %}checked{% endif %} onchange="this.form.requestSubmit()">
+        {{ label }}
+      </label>
+      {% endfor %}
+    </div>
+    <div class="finance-period__custom{% if period != 'custom' %} is-hidden{% endif %}" data-custom-range>
+      <label class="field field--inline">
+        <span class="field__label">с</span>
+        <input class="input" type="date" name="start" value="{{ start }}">
+      </label>
+      <label class="field field--inline">
+        <span class="field__label">по</span>
+        <input class="input" type="date" name="end" value="{{ end }}">
+      </label>
+      <button type="submit" class="btn btn--ghost btn--sm">Показать</button>
+    </div>
+    <p class="finance-period__hint muted">{{ start_label }} — {{ end_label }}</p>
+  </form>
+
+  {% if dash.count == 0 %}
+  <section class="card finance-empty">
+    <h2 class="card-title">Пока нет расходов за период</h2>
+    <p class="muted">Добавьте первую запись выше или загрузите демо-данные, чтобы посмотреть дашборд.</p>
+    <div class="finance-empty__actions">
+      <button type="button" class="btn btn--primary" data-finance-focus-add>Добавить расход</button>
+      <form method="post" action="{{ url_for('finance_seed_demo') }}">
+        <button type="submit" class="btn btn--ghost">Заполнить демо</button>
+      </form>
+    </div>
+  </section>
+  {% else %}
+
+  <section class="finance-kpis">
+    <article class="finance-kpi finance-kpi--accent">
+      <span class="finance-kpi__label">Сумма</span>
+      <strong class="finance-kpi__value">{{ dash.total_fmt }} ₽</strong>
+      <span class="finance-kpi__meta muted">{{ dash.count }} записей</span>
+    </article>
+    <article class="finance-kpi">
+      <span class="finance-kpi__label">Среднее / день</span>
+      <strong class="finance-kpi__value">{{ dash.avg_day_fmt }} ₽</strong>
+      <span class="finance-kpi__meta muted">за выбранный период</span>
+    </article>
+    <article class="finance-kpi">
+      <span class="finance-kpi__label">К прошлому периоду</span>
+      <strong class="finance-kpi__value {% if dash.delta_up %}is-up{% else %}is-down{% endif %}">
+        {% if dash.delta_up %}+{% else %}−{% endif %}{{ dash.delta_fmt }} ₽
+      </strong>
+      <span class="finance-kpi__meta muted">
+        {% if dash.prev_total %}{{ dash.delta_pct }}% · было {{ dash.prev_total_fmt }} ₽{% else %}нет базы сравнения{% endif %}
+      </span>
+    </article>
+    <article class="finance-kpi">
+      <span class="finance-kpi__label">Топ-категория</span>
+      <strong class="finance-kpi__value finance-kpi__value--sm">
+        {% if dash.top_category %}{{ dash.top_category.label }}{% else %}—{% endif %}
+      </strong>
+      <span class="finance-kpi__meta muted">
+        {% if dash.top_category %}{{ dash.top_category.total_fmt }} ₽ · {{ dash.top_category.percent }}%{% endif %}
+      </span>
+    </article>
+  </section>
+
+  <div class="finance-grid">
+    <section class="card finance-panel">
+      <h2 class="card-title">По дням</h2>
+      <div class="finance-chart" id="finance-chart-daily" aria-label="График расходов по дням"></div>
+    </section>
+    <section class="card finance-panel">
+      <h2 class="card-title">По группам</h2>
+      <div class="finance-donut-wrap">
+        <div class="finance-chart finance-chart--donut" id="finance-chart-parents" aria-label="Доли по группам"></div>
+        <ul class="finance-legend">
+          {% for item in dash.by_parent %}
+          <li>
+            <span class="finance-legend__swatch" style="--swatch: {{ item.color }}"></span>
+            <span class="finance-legend__name">{{ item.label }}</span>
+            <span class="finance-legend__val">{{ item.total_fmt }} ₽</span>
+            <span class="finance-legend__pct muted">{{ item.percent }}%</span>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+    </section>
+  </div>
+
+  <div class="finance-grid">
+    <section class="card finance-panel">
+      <h2 class="card-title">Топ подкатегорий</h2>
+      <ul class="finance-bars">
+        {% set max_sub = dash.by_sub[0].total if dash.by_sub else 1 %}
+        {% for item in dash.by_sub %}
+        <li class="finance-bars__row">
+          <div class="finance-bars__head">
+            <span>{{ item.label }}</span>
+            <strong>{{ item.total_fmt }} ₽</strong>
+          </div>
+          <div class="finance-bars__track" aria-hidden="true">
+            <span style="width: {{ (item.total / max_sub * 100)|round(1) }}%; background: {{ item.color }}"></span>
+          </div>
+          <span class="finance-bars__meta muted">{{ item.parent_label }} · {{ item.count }} шт.</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    <section class="card finance-panel">
+      <h2 class="card-title">12 месяцев</h2>
+      <div class="finance-chart" id="finance-chart-monthly" aria-label="Динамика по месяцам"></div>
+    </section>
+  </div>
+
+  <section class="card finance-panel">
+    <div class="finance-panel__head">
+      <h2 class="card-title">Последние расходы</h2>
+      <a class="btn btn--ghost btn--sm" href="{{ url_for('finance_expenses', period=period, start=start, end=end) }}">Все</a>
+    </div>
+    {% if dash.recent %}
+    <div class="finance-table-wrap">
+      <table class="finance-table">
+        <thead>
+          <tr>
+            <th>Дата</th>
+            <th>Категория</th>
+            <th>Описание</th>
+            <th class="num">Сумма</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for e in dash.recent %}
+          <tr>
+            <td>{{ e.date_label }}</td>
+            <td>
+              <span class="finance-cat">{{ e.category }}</span>
+              <span class="muted finance-cat-parent">{{ e.parent }}</span>
+            </td>
+            <td>{{ e.description or '—' }}</td>
+            <td class="num">{{ e.amount_fmt }} ₽</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='finance.js') }}"></script>
+{% endblock %}

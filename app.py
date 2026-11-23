@@ -132,6 +132,7 @@ def migrate_db(conn):
     _migrate_knowledge(conn)
     _migrate_tracker(conn)
     _migrate_networking(conn)
+    _migrate_finance(conn)
     orphan = conn.execute(
         "SELECT COUNT(*) FROM work_sessions WHERE work_day_id IS NULL"
     ).fetchone()[0]
@@ -326,6 +327,135 @@ def _migrate_tracker(conn):
     if "running_since" not in tracker_cols:
         conn.execute("ALTER TABLE tracker_items ADD COLUMN running_since TEXT")
     conn.commit()
+
+
+# Категории из CashFlow (config.CATEGORY_GROUPS) — для локального раздела «Финансы»
+FINANCE_CATEGORY_GROUPS = {
+    "🍽️ ПИТАНИЕ": [
+        "🍽️ Кафе/Рестораны", "🥤 Снековый аппарат", "🍎 Фрукты", "🥕 Овощи",
+        "🍬 Сладости", "🥤 Напитки", "🥛 Молочные продукты", "☕ Чай/Кофе/Сахар",
+        "🥜 Орехи", "🍞 Хлеб/Выпечка", "🥩 Мясо/Рыба", "🍝 Бакалея", "🛒 Продукты (общее)",
+    ],
+    "📱 СВЯЗЬ/ПОДПИСКИ": [
+        "📱 Мобильная связь (Yota)", "📱 Мобильная связь (Мегафон)", "📱 Мобильная связь (другое)",
+        "🎬 Яндекс Плюс", "💳 Обслуживание карт", "📺 Большое ТВ", "🎵 Музыкальные подписки",
+        "📚 Подписки на книги", "🎮 Игровые подписки", "☁️ Облачные сервисы", "🌐 Интернет",
+        "📺 Другие подписки",
+    ],
+    "🚗 ТРАНСПОРТ": [
+        "🚌 Общественный транспорт", "🚕 Такси", "🚗 Бензин", "🅿️ Парковка",
+        "🔧 Ремонт авто", "🚗 Страховка авто", "🚗 Штрафы ГИБДД", "🚲 Аренда велосипеда/самоката",
+        "✈️ Авиабилеты", "🚂 Ж/д билеты",
+    ],
+    "💳 ДОЛГИ": [
+        "💳 Кредит за телефон", "🧴 Шампунь", "🪥 Зубная паста", "💳 Кредит (другое)",
+        "👥 Долг друзьям", "🏦 Кредит банковский", "📱 Рассрочка",
+    ],
+    "💊 ГИГИЕНА/ЗДОРОВЬЕ": [
+        "🦷 Стоматолог", "💊 Лекарства", "🏥 Врачи/Анализы", "🧻 Влажные салфетки",
+        "🧴 Средства гигиены", "🧼 Мыло/Гель для душа", "🪒 Бритвенные принадлежности",
+        "💅 Косметика", "🧴 Крем/Уход за кожей", "🏋️ Фитнес/Спортзал", "💆 Массаж/SPA", "👓 Очки/Линзы",
+    ],
+    "👕 ОДЕЖДА/ОБУВЬ": [
+        "🧦 Носки", "👕 Одежда", "👟 Обувь", "🧥 Верхняя одежда",
+        "👔 Аксессуары", "👜 Сумки/Рюкзаки", "⌚ Часы/Украшения", "👓 Солнцезащитные очки",
+    ],
+    "📈 ИНВЕСТИЦИИ": [
+        "📈 Акции/Облигации", "💰 Банковские вклады", "🏠 Недвижимость",
+        "💎 Драгоценности", "🎨 Коллекционные предметы", "💼 Бизнес-инвестиции",
+    ],
+    "📚 САМОРАЗВИТИЕ": [
+        "🧠 Терапия с психологом", "📚 Книги", "🎓 Курсы/Обучение", "🎨 Хобби/Творчество",
+        "🎵 Музыкальные инструменты", "📱 Приложения для обучения", "🎬 Онлайн-курсы",
+        "📖 Подписки на обучение",
+    ],
+    "🏠 ЖИЛЬЕ/КОММУНАЛЬНЫЕ": [
+        "🏠 Аренда жилья", "💡 Коммунальные услуги", "🔌 Электричество", "💧 Вода",
+        "🔥 Отопление", "📺 Интернет/ТВ", "🏡 Ремонт", "🪑 Мебель",
+        "🛠️ Хозтовары", "🧹 Бытовая химия", "🛏️ Постельное белье", "🪟 Шторы/Текстиль",
+    ],
+    "🎮 РАЗВЛЕЧЕНИЯ": [
+        "🎬 Кино/Театр", "🎮 Игры", "🎵 Концерты", "🎢 Развлечения",
+        "🍺 Бары/Клубы", "🎁 Подарки", "🎉 Праздники", "📸 Фото/Видео",
+    ],
+    "📦 ПРОЧЕЕ": [
+        "💳 Другое", "❓ Неопределено", "📦 Нераспределённые расходы",
+    ],
+}
+
+FINANCE_CHART_COLORS = [
+    "#5b8cff", "#3ecf8e", "#f0a03c", "#e86b6b", "#a78bfa",
+    "#22d3ee", "#f472b6", "#84cc16", "#fb7185", "#38bdf8",
+    "#c084fc", "#fbbf24",
+]
+
+
+def _finance_split_label(label: str) -> tuple[str, str]:
+    parts = (label or "").strip().split(" ", 1)
+    if len(parts) == 2 and parts[0]:
+        return parts[0], parts[1]
+    return "", (label or "").strip()
+
+
+def _migrate_finance(conn):
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS finance_parent_categories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            emoji TEXT NOT NULL DEFAULT '',
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS finance_subcategories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            parent_id INTEGER NOT NULL REFERENCES finance_parent_categories(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            emoji TEXT NOT NULL DEFAULT '',
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS finance_expenses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            subcategory_id INTEGER NOT NULL REFERENCES finance_subcategories(id),
+            amount REAL NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            expense_date TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_finance_expenses_date
+            ON finance_expenses(expense_date DESC, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_finance_expenses_sub
+            ON finance_expenses(subcategory_id);
+        CREATE INDEX IF NOT EXISTS idx_finance_sub_parent
+            ON finance_subcategories(parent_id, sort_order, id);
+        """
+    )
+    conn.commit()
+    count = conn.execute("SELECT COUNT(*) FROM finance_parent_categories").fetchone()[0]
+    if count == 0:
+        now = iso(utc_now())
+        for pi, (parent_label, subs) in enumerate(FINANCE_CATEGORY_GROUPS.items()):
+            p_emoji, p_name = _finance_split_label(parent_label)
+            cur = conn.execute(
+                """
+                INSERT INTO finance_parent_categories (name, emoji, sort_order, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (p_name, p_emoji, pi, now),
+            )
+            parent_id = cur.lastrowid
+            for si, sub_label in enumerate(subs):
+                s_emoji, s_name = _finance_split_label(sub_label)
+                conn.execute(
+                    """
+                    INSERT INTO finance_subcategories
+                        (parent_id, name, emoji, sort_order, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (parent_id, s_name, s_emoji, si, now),
+                )
+        conn.commit()
 
 
 def normalize_note_title(title: str) -> str:
@@ -8590,6 +8720,803 @@ def networking_export_contact_md(contact_id: int):
         body,
         mimetype="text/markdown; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+def _finance_parse_amount(raw) -> float | None:
+    if raw is None:
+        return None
+    s = str(raw).strip().replace(" ", "").replace("\u00a0", "").replace(",", ".")
+    if not s:
+        return None
+    try:
+        value = float(s)
+    except ValueError:
+        return None
+    if value <= 0:
+        return None
+    return round(value, 2)
+
+
+def _finance_parse_date(raw, fallback: date | None = None) -> date:
+    fallback = fallback or datetime.now().astimezone().date()
+    if not raw:
+        return fallback
+    try:
+        return date.fromisoformat(str(raw)[:10])
+    except ValueError:
+        return fallback
+
+
+def _finance_money(value: float) -> str:
+    return f"{value:,.2f}".replace(",", " ").replace(".", ",")
+
+
+def _finance_period_bounds(period: str, start_raw: str | None, end_raw: str | None):
+    today = datetime.now().astimezone().date()
+    period = (period or "month").strip().lower()
+    if period == "today":
+        return today, today, "today"
+    if period == "week":
+        start = today - timedelta(days=today.weekday())
+        return start, today, "week"
+    if period == "year":
+        return date(today.year, 1, 1), today, "year"
+    if period == "all":
+        return date(2000, 1, 1), today, "all"
+    if period == "custom":
+        start = _finance_parse_date(start_raw, today.replace(day=1))
+        end = _finance_parse_date(end_raw, today)
+        if start > end:
+            start, end = end, start
+        return start, end, "custom"
+    # month
+    return today.replace(day=1), today, "month"
+
+
+def _finance_prev_period(start: date, end: date) -> tuple[date, date]:
+    span = (end - start).days + 1
+    prev_end = start - timedelta(days=1)
+    prev_start = prev_end - timedelta(days=span - 1)
+    return prev_start, prev_end
+
+
+def _finance_category_label(emoji: str | None, name: str | None) -> str:
+    emoji = (emoji or "").strip()
+    name = (name or "").strip()
+    return f"{emoji} {name}".strip() if emoji else name
+
+
+def _finance_list_parents(conn) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT id, name, emoji, sort_order
+        FROM finance_parent_categories
+        ORDER BY sort_order ASC, id ASC
+        """
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def _finance_list_subs(conn, parent_id: int | None = None) -> list[dict]:
+    if parent_id is None:
+        rows = conn.execute(
+            """
+            SELECT s.id, s.parent_id, s.name, s.emoji, s.sort_order,
+                   p.name AS parent_name, p.emoji AS parent_emoji
+            FROM finance_subcategories s
+            JOIN finance_parent_categories p ON p.id = s.parent_id
+            ORDER BY p.sort_order ASC, s.sort_order ASC, s.id ASC
+            """
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            """
+            SELECT s.id, s.parent_id, s.name, s.emoji, s.sort_order,
+                   p.name AS parent_name, p.emoji AS parent_emoji
+            FROM finance_subcategories s
+            JOIN finance_parent_categories p ON p.id = s.parent_id
+            WHERE s.parent_id = ?
+            ORDER BY s.sort_order ASC, s.id ASC
+            """,
+            (parent_id,),
+        ).fetchall()
+    out = []
+    for r in rows:
+        item = dict(r)
+        item["label"] = _finance_category_label(item.get("emoji"), item.get("name"))
+        item["parent_label"] = _finance_category_label(
+            item.get("parent_emoji"), item.get("parent_name")
+        )
+        out.append(item)
+    return out
+
+
+def _finance_recent_categories(conn, limit: int = 6) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT s.id, s.parent_id, s.name, s.emoji,
+               p.name AS parent_name, p.emoji AS parent_emoji,
+               COUNT(e.id) AS use_count, MAX(e.created_at) AS last_used
+        FROM finance_expenses e
+        JOIN finance_subcategories s ON s.id = e.subcategory_id
+        JOIN finance_parent_categories p ON p.id = s.parent_id
+        GROUP BY s.id
+        ORDER BY last_used DESC, use_count DESC
+        LIMIT ?
+        """,
+        (limit,),
+    ).fetchall()
+    return [
+        {
+            **dict(r),
+            "label": _finance_category_label(r["emoji"], r["name"]),
+            "parent_label": _finance_category_label(r["parent_emoji"], r["parent_name"]),
+        }
+        for r in rows
+    ]
+
+
+def _finance_recent_descriptions(conn, limit: int = 20) -> list[str]:
+    rows = conn.execute(
+        """
+        SELECT description, MAX(created_at) AS last_used
+        FROM finance_expenses
+        WHERE TRIM(description) != ''
+        GROUP BY description
+        ORDER BY last_used DESC
+        LIMIT ?
+        """,
+        (limit,),
+    ).fetchall()
+    return [r["description"] for r in rows]
+
+
+def _finance_unallocated_sub_id(conn) -> int:
+    row = conn.execute(
+        """
+        SELECT s.id
+        FROM finance_subcategories s
+        JOIN finance_parent_categories p ON p.id = s.parent_id
+        WHERE s.name = 'Нераспределённые расходы'
+        ORDER BY CASE WHEN p.emoji = '📦' THEN 0 ELSE 1 END, s.id ASC
+        LIMIT 1
+        """
+    ).fetchone()
+    if row:
+        return row["id"]
+    now = iso(utc_now())
+    parent = conn.execute(
+        """
+        SELECT id FROM finance_parent_categories
+        WHERE LOWER(TRIM(name)) = 'прочее'
+        ORDER BY CASE WHEN emoji = '📦' THEN 0 ELSE 1 END, id ASC
+        LIMIT 1
+        """
+    ).fetchone()
+    if parent:
+        parent_id = parent["id"]
+    else:
+        parent_id = conn.execute(
+            """
+            INSERT INTO finance_parent_categories (name, emoji, sort_order, created_at)
+            VALUES ('ПРОЧЕЕ', '📦', 999, ?)
+            """,
+            (now,),
+        ).lastrowid
+    sub_id = conn.execute(
+        """
+        INSERT INTO finance_subcategories (parent_id, name, emoji, sort_order, created_at)
+        VALUES (?, 'Нераспределённые расходы', '📦', 999, ?)
+        """,
+        (parent_id, now),
+    ).lastrowid
+    conn.commit()
+    return sub_id
+
+
+def _finance_sum(conn, start: date, end: date) -> float:
+    row = conn.execute(
+        """
+        SELECT COALESCE(SUM(amount), 0) AS total
+        FROM finance_expenses
+        WHERE expense_date >= ? AND expense_date <= ?
+        """,
+        (start.isoformat(), end.isoformat()),
+    ).fetchone()
+    return float(row["total"] or 0)
+
+
+def _finance_count(conn, start: date, end: date) -> int:
+    row = conn.execute(
+        """
+        SELECT COUNT(*) AS cnt
+        FROM finance_expenses
+        WHERE expense_date >= ? AND expense_date <= ?
+        """,
+        (start.isoformat(), end.isoformat()),
+    ).fetchone()
+    return int(row["cnt"] or 0)
+
+
+def _finance_by_parent(conn, start: date, end: date) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT p.id, p.name, p.emoji,
+               COALESCE(SUM(e.amount), 0) AS total,
+               COUNT(e.id) AS cnt
+        FROM finance_expenses e
+        JOIN finance_subcategories s ON s.id = e.subcategory_id
+        JOIN finance_parent_categories p ON p.id = s.parent_id
+        WHERE e.expense_date >= ? AND e.expense_date <= ?
+        GROUP BY p.id
+        ORDER BY total DESC
+        """,
+        (start.isoformat(), end.isoformat()),
+    ).fetchall()
+    total_all = sum(float(r["total"]) for r in rows) or 1.0
+    out = []
+    for i, r in enumerate(rows):
+        total = float(r["total"])
+        out.append(
+            {
+                "id": r["id"],
+                "name": r["name"],
+                "emoji": r["emoji"] or "",
+                "label": _finance_category_label(r["emoji"], r["name"]),
+                "total": total,
+                "total_fmt": _finance_money(total),
+                "count": int(r["cnt"]),
+                "percent": round(total * 100 / total_all, 1),
+                "color": FINANCE_CHART_COLORS[i % len(FINANCE_CHART_COLORS)],
+            }
+        )
+    return out
+
+
+def _finance_by_subcategory(conn, start: date, end: date, limit: int = 12) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT s.id, s.name, s.emoji, p.name AS parent_name, p.emoji AS parent_emoji,
+               COALESCE(SUM(e.amount), 0) AS total,
+               COUNT(e.id) AS cnt
+        FROM finance_expenses e
+        JOIN finance_subcategories s ON s.id = e.subcategory_id
+        JOIN finance_parent_categories p ON p.id = s.parent_id
+        WHERE e.expense_date >= ? AND e.expense_date <= ?
+        GROUP BY s.id
+        ORDER BY total DESC
+        LIMIT ?
+        """,
+        (start.isoformat(), end.isoformat(), limit),
+    ).fetchall()
+    out = []
+    for i, r in enumerate(rows):
+        total = float(r["total"])
+        out.append(
+            {
+                "id": r["id"],
+                "label": _finance_category_label(r["emoji"], r["name"]),
+                "parent_label": _finance_category_label(r["parent_emoji"], r["parent_name"]),
+                "total": total,
+                "total_fmt": _finance_money(total),
+                "count": int(r["cnt"]),
+                "color": FINANCE_CHART_COLORS[i % len(FINANCE_CHART_COLORS)],
+            }
+        )
+    return out
+
+
+def _finance_monthly_trend(conn, months: int = 12) -> list[dict]:
+    today = datetime.now().astimezone().date()
+    start_month = date(today.year, today.month, 1)
+    # go back months-1
+    y, m = start_month.year, start_month.month
+    for _ in range(months - 1):
+        m -= 1
+        if m < 1:
+            m = 12
+            y -= 1
+    start = date(y, m, 1)
+    rows = conn.execute(
+        """
+        SELECT substr(expense_date, 1, 7) AS ym,
+               COALESCE(SUM(amount), 0) AS total,
+               COUNT(*) AS cnt
+        FROM finance_expenses
+        WHERE expense_date >= ?
+        GROUP BY ym
+        ORDER BY ym ASC
+        """,
+        (start.isoformat(),),
+    ).fetchall()
+    by_ym = {r["ym"]: (float(r["total"]), int(r["cnt"])) for r in rows}
+    out = []
+    cy, cm = y, m
+    for _ in range(months):
+        ym = f"{cy:04d}-{cm:02d}"
+        total, cnt = by_ym.get(ym, (0.0, 0))
+        out.append(
+            {
+                "ym": ym,
+                "label": f"{cm:02d}.{cy}",
+                "total": total,
+                "total_fmt": _finance_money(total),
+                "count": cnt,
+            }
+        )
+        cm += 1
+        if cm > 12:
+            cm = 1
+            cy += 1
+    return out
+
+
+def _finance_daily_series(conn, start: date, end: date) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT expense_date AS d, COALESCE(SUM(amount), 0) AS total, COUNT(*) AS cnt
+        FROM finance_expenses
+        WHERE expense_date >= ? AND expense_date <= ?
+        GROUP BY expense_date
+        ORDER BY expense_date ASC
+        """,
+        (start.isoformat(), end.isoformat()),
+    ).fetchall()
+    by_day = {r["d"]: (float(r["total"]), int(r["cnt"])) for r in rows}
+    out = []
+    cur = start
+    while cur <= end:
+        key = cur.isoformat()
+        total, cnt = by_day.get(key, (0.0, 0))
+        out.append(
+            {
+                "date": key,
+                "label": cur.strftime("%d.%m"),
+                "total": total,
+                "count": cnt,
+            }
+        )
+        cur += timedelta(days=1)
+    return out
+
+
+def _finance_recent(conn, limit: int = 15, start: date | None = None, end: date | None = None):
+    sql = """
+        SELECT e.id, e.amount, e.description, e.expense_date, e.created_at,
+               s.id AS subcategory_id, s.name AS sub_name, s.emoji AS sub_emoji,
+               p.id AS parent_id, p.name AS parent_name, p.emoji AS parent_emoji
+        FROM finance_expenses e
+        JOIN finance_subcategories s ON s.id = e.subcategory_id
+        JOIN finance_parent_categories p ON p.id = s.parent_id
+    """
+    params: list = []
+    if start and end:
+        sql += " WHERE e.expense_date >= ? AND e.expense_date <= ?"
+        params.extend([start.isoformat(), end.isoformat()])
+    sql += " ORDER BY e.expense_date DESC, e.id DESC LIMIT ?"
+    params.append(limit)
+    rows = conn.execute(sql, params).fetchall()
+    out = []
+    for r in rows:
+        amount = float(r["amount"])
+        out.append(
+            {
+                "id": r["id"],
+                "amount": amount,
+                "amount_fmt": _finance_money(amount),
+                "description": r["description"] or "",
+                "expense_date": r["expense_date"],
+                "date_label": date.fromisoformat(r["expense_date"]).strftime("%d.%m.%Y"),
+                "subcategory_id": r["subcategory_id"],
+                "parent_id": r["parent_id"],
+                "category": _finance_category_label(r["sub_emoji"], r["sub_name"]),
+                "parent": _finance_category_label(r["parent_emoji"], r["parent_name"]),
+            }
+        )
+    return out
+
+
+def _finance_dashboard(conn, start: date, end: date) -> dict:
+    total = _finance_sum(conn, start, end)
+    count = _finance_count(conn, start, end)
+    days = max(1, (end - start).days + 1)
+    prev_start, prev_end = _finance_prev_period(start, end)
+    prev_total = _finance_sum(conn, prev_start, prev_end)
+    delta = total - prev_total
+    delta_pct = (delta / prev_total * 100) if prev_total else (100.0 if total else 0.0)
+    by_parent = _finance_by_parent(conn, start, end)
+    return {
+        "total": total,
+        "total_fmt": _finance_money(total),
+        "count": count,
+        "avg_day": total / days,
+        "avg_day_fmt": _finance_money(total / days),
+        "prev_total": prev_total,
+        "prev_total_fmt": _finance_money(prev_total),
+        "delta": delta,
+        "delta_fmt": _finance_money(abs(delta)),
+        "delta_pct": round(delta_pct, 1),
+        "delta_up": delta > 0,
+        "by_parent": by_parent,
+        "by_sub": _finance_by_subcategory(conn, start, end),
+        "daily": _finance_daily_series(conn, start, end),
+        "monthly": _finance_monthly_trend(conn, 12),
+        "recent": _finance_recent(conn, 12, start, end),
+        "top_category": by_parent[0] if by_parent else None,
+    }
+
+
+@app.get("/finance")
+def finance_home():
+    conn = get_db()
+    period = request.args.get("period") or "month"
+    start, end, period = _finance_period_bounds(
+        period, request.args.get("start"), request.args.get("end")
+    )
+    dash = _finance_dashboard(conn, start, end)
+    return render_template(
+        "finance_dashboard.html",
+        period=period,
+        start=start.isoformat(),
+        end=end.isoformat(),
+        start_label=start.strftime("%d.%m.%Y"),
+        end_label=end.strftime("%d.%m.%Y"),
+        dash=dash,
+        chart_parents=dash["by_parent"],
+        chart_daily=dash["daily"],
+        chart_monthly=dash["monthly"],
+        subs=_finance_list_subs(conn),
+        parents=_finance_list_parents(conn),
+        recent_categories=_finance_recent_categories(conn),
+        recent_descriptions=_finance_recent_descriptions(conn),
+        today=datetime.now().astimezone().date().isoformat(),
+    )
+
+
+@app.get("/finance/expenses")
+def finance_expenses():
+    conn = get_db()
+    period = request.args.get("period") or "month"
+    start, end, period = _finance_period_bounds(
+        period, request.args.get("start"), request.args.get("end")
+    )
+    parent_id = request.args.get("parent_id", type=int)
+    sub_id = request.args.get("sub_id", type=int)
+    q = (request.args.get("q") or "").strip()
+
+    sql = """
+        SELECT e.id, e.amount, e.description, e.expense_date, e.created_at,
+               s.id AS subcategory_id, s.name AS sub_name, s.emoji AS sub_emoji,
+               p.id AS parent_id, p.name AS parent_name, p.emoji AS parent_emoji
+        FROM finance_expenses e
+        JOIN finance_subcategories s ON s.id = e.subcategory_id
+        JOIN finance_parent_categories p ON p.id = s.parent_id
+        WHERE e.expense_date >= ? AND e.expense_date <= ?
+    """
+    params: list = [start.isoformat(), end.isoformat()]
+    if sub_id:
+        sql += " AND e.subcategory_id = ?"
+        params.append(sub_id)
+    elif parent_id:
+        sql += " AND p.id = ?"
+        params.append(parent_id)
+    if q:
+        sql += " AND (e.description LIKE ? OR s.name LIKE ? OR p.name LIKE ?)"
+        like = f"%{q}%"
+        params.extend([like, like, like])
+    sql += " ORDER BY e.expense_date DESC, e.id DESC LIMIT 500"
+    rows = conn.execute(sql, params).fetchall()
+    expenses = []
+    for r in rows:
+        amount = float(r["amount"])
+        expenses.append(
+            {
+                "id": r["id"],
+                "amount": amount,
+                "amount_fmt": _finance_money(amount),
+                "description": r["description"] or "",
+                "expense_date": r["expense_date"],
+                "date_label": date.fromisoformat(r["expense_date"]).strftime("%d.%m.%Y"),
+                "subcategory_id": r["subcategory_id"],
+                "parent_id": r["parent_id"],
+                "category": _finance_category_label(r["sub_emoji"], r["sub_name"]),
+                "parent": _finance_category_label(r["parent_emoji"], r["parent_name"]),
+            }
+        )
+    total = sum(e["amount"] for e in expenses)
+    return render_template(
+        "finance_expenses.html",
+        period=period,
+        start=start.isoformat(),
+        end=end.isoformat(),
+        q=q,
+        parent_id=parent_id,
+        sub_id=sub_id,
+        expenses=expenses,
+        total_fmt=_finance_money(total),
+        count=len(expenses),
+        parents=_finance_list_parents(conn),
+        subs=_finance_list_subs(conn),
+        recent_categories=_finance_recent_categories(conn),
+        recent_descriptions=_finance_recent_descriptions(conn),
+        today=datetime.now().astimezone().date().isoformat(),
+    )
+
+
+@app.get("/finance/categories")
+def finance_categories():
+    conn = get_db()
+    parents = _finance_list_parents(conn)
+    tree = []
+    for p in parents:
+        subs = _finance_list_subs(conn, p["id"])
+        tree.append({**p, "label": _finance_category_label(p.get("emoji"), p.get("name")), "subs": subs})
+    return render_template("finance_categories.html", tree=tree)
+
+
+@app.post("/finance/expenses")
+def finance_expense_create():
+    conn = get_db()
+    amount = _finance_parse_amount(request.form.get("amount"))
+    sub_id = request.form.get("subcategory_id", type=int)
+    if amount is None or not sub_id:
+        return redirect(request.form.get("next") or url_for("finance_home"))
+    exists = conn.execute(
+        "SELECT id FROM finance_subcategories WHERE id = ?", (sub_id,)
+    ).fetchone()
+    if not exists:
+        return redirect(request.form.get("next") or url_for("finance_home"))
+    expense_date = _finance_parse_date(request.form.get("expense_date"))
+    description = (request.form.get("description") or "").strip()
+    conn.execute(
+        """
+        INSERT INTO finance_expenses (subcategory_id, amount, description, expense_date, created_at)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (sub_id, amount, description, expense_date.isoformat(), iso(utc_now())),
+    )
+    conn.commit()
+    next_url = request.form.get("next") or url_for("finance_expenses")
+    if request.form.get("quick_add") == "1":
+        separator = "&" if "?" in next_url else "?"
+        next_url = f"{next_url}{separator}finance_added=1"
+    return redirect(next_url)
+
+
+@app.post("/finance/expenses/<int:expense_id>/update")
+def finance_expense_update(expense_id: int):
+    conn = get_db()
+    row = conn.execute(
+        "SELECT id FROM finance_expenses WHERE id = ?", (expense_id,)
+    ).fetchone()
+    if not row:
+        abort(404)
+    amount = _finance_parse_amount(request.form.get("amount"))
+    sub_id = request.form.get("subcategory_id", type=int)
+    if amount is None or not sub_id:
+        return redirect(request.form.get("next") or url_for("finance_expenses"))
+    exists = conn.execute(
+        "SELECT id FROM finance_subcategories WHERE id = ?", (sub_id,)
+    ).fetchone()
+    if not exists:
+        return redirect(request.form.get("next") or url_for("finance_expenses"))
+    expense_date = _finance_parse_date(request.form.get("expense_date"))
+    description = (request.form.get("description") or "").strip()
+    conn.execute(
+        """
+        UPDATE finance_expenses
+        SET subcategory_id = ?, amount = ?, description = ?, expense_date = ?
+        WHERE id = ?
+        """,
+        (sub_id, amount, description, expense_date.isoformat(), expense_id),
+    )
+    conn.commit()
+    return redirect(request.form.get("next") or url_for("finance_expenses"))
+
+
+@app.post("/finance/expenses/<int:expense_id>/delete")
+def finance_expense_delete(expense_id: int):
+    conn = get_db()
+    conn.execute("DELETE FROM finance_expenses WHERE id = ?", (expense_id,))
+    conn.commit()
+    return redirect(request.form.get("next") or url_for("finance_expenses"))
+
+
+@app.post("/finance/categories/parent")
+def finance_parent_create():
+    conn = get_db()
+    name = (request.form.get("name") or "").strip()
+    emoji = (request.form.get("emoji") or "").strip()
+    if not name:
+        return redirect(url_for("finance_categories"))
+    order = conn.execute(
+        "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM finance_parent_categories"
+    ).fetchone()[0]
+    conn.execute(
+        """
+        INSERT INTO finance_parent_categories (name, emoji, sort_order, created_at)
+        VALUES (?, ?, ?, ?)
+        """,
+        (name, emoji, order, iso(utc_now())),
+    )
+    conn.commit()
+    return redirect(url_for("finance_categories"))
+
+
+@app.post("/finance/categories/sub")
+def finance_sub_create():
+    conn = get_db()
+    parent_id = request.form.get("parent_id", type=int)
+    name = (request.form.get("name") or "").strip()
+    emoji = (request.form.get("emoji") or "").strip()
+    if not parent_id or not name:
+        return redirect(url_for("finance_categories"))
+    parent = conn.execute(
+        "SELECT id FROM finance_parent_categories WHERE id = ?", (parent_id,)
+    ).fetchone()
+    if not parent:
+        return redirect(url_for("finance_categories"))
+    order = conn.execute(
+        "SELECT COALESCE(MAX(sort_order), -1) + 1 FROM finance_subcategories WHERE parent_id = ?",
+        (parent_id,),
+    ).fetchone()[0]
+    conn.execute(
+        """
+        INSERT INTO finance_subcategories (parent_id, name, emoji, sort_order, created_at)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        (parent_id, name, emoji, order, iso(utc_now())),
+    )
+    conn.commit()
+    return redirect(url_for("finance_categories"))
+
+
+@app.post("/finance/categories/sub/<int:sub_id>/update")
+def finance_sub_update(sub_id: int):
+    conn = get_db()
+    row = conn.execute(
+        "SELECT id FROM finance_subcategories WHERE id = ?", (sub_id,)
+    ).fetchone()
+    if not row:
+        abort(404)
+    name = (request.form.get("name") or "").strip()
+    emoji = (request.form.get("emoji") or "").strip()
+    if not name:
+        return redirect(url_for("finance_categories"))
+    conn.execute(
+        "UPDATE finance_subcategories SET name = ?, emoji = ? WHERE id = ?",
+        (name, emoji, sub_id),
+    )
+    conn.commit()
+    return redirect(url_for("finance_categories"))
+
+
+@app.post("/finance/categories/sub/<int:sub_id>/delete")
+def finance_sub_delete(sub_id: int):
+    conn = get_db()
+    row = conn.execute(
+        "SELECT id FROM finance_subcategories WHERE id = ?", (sub_id,)
+    ).fetchone()
+    if not row:
+        abort(404)
+    unalloc = _finance_unallocated_sub_id(conn)
+    if unalloc == sub_id:
+        return redirect(url_for("finance_categories"))
+    conn.execute(
+        "UPDATE finance_expenses SET subcategory_id = ? WHERE subcategory_id = ?",
+        (unalloc, sub_id),
+    )
+    conn.execute("DELETE FROM finance_subcategories WHERE id = ?", (sub_id,))
+    conn.commit()
+    return redirect(url_for("finance_categories"))
+
+
+@app.post("/finance/seed-demo")
+def finance_seed_demo():
+    """Локально: несколько демо-расходов, если база пустая или принудительно."""
+    conn = get_db()
+    force = request.form.get("force") == "1"
+    existing = conn.execute("SELECT COUNT(*) FROM finance_expenses").fetchone()[0]
+    if existing and not force:
+        return redirect(url_for("finance_home"))
+    subs = _finance_list_subs(conn)
+    if not subs:
+        return redirect(url_for("finance_home"))
+    today = datetime.now().astimezone().date()
+    samples = [
+        (450, "Обед", 0, 0),
+        (120, "Кофе", 0, 1),
+        (890, "Продукты", 0, 12),
+        (350, "Такси", 2, 1),
+        (1500, "Связь", 1, 0),
+        (2200, "Лекарства", 4, 1),
+        (499, "Подписка", 1, 3),
+        (3200, "Одежда", 5, 1),
+        (700, "Кино", 9, 0),
+        (1800, "Коммуналка", 8, 1),
+    ]
+    # pick real subcategory ids by parent order
+    by_parent: dict[int, list[dict]] = {}
+    for s in subs:
+        by_parent.setdefault(s["parent_id"], []).append(s)
+    parent_ids = sorted(by_parent.keys())
+    now = iso(utc_now())
+    for i, (amount, desc, p_idx, s_idx) in enumerate(samples):
+        if p_idx >= len(parent_ids):
+            continue
+        plist = by_parent[parent_ids[p_idx]]
+        if not plist:
+            continue
+        sub = plist[min(s_idx, len(plist) - 1)]
+        d = today - timedelta(days=(i * 2) % 28)
+        conn.execute(
+            """
+            INSERT INTO finance_expenses
+                (subcategory_id, amount, description, expense_date, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (sub["id"], float(amount), desc, d.isoformat(), now),
+        )
+    # add a few more across months for trend
+    for m_ago in range(1, 6):
+        y, m = today.year, today.month - m_ago
+        while m < 1:
+            m += 12
+            y -= 1
+        d = date(y, m, min(15, 28))
+        sub = subs[m_ago % len(subs)]
+        conn.execute(
+            """
+            INSERT INTO finance_expenses
+                (subcategory_id, amount, description, expense_date, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (sub["id"], 2500 + m_ago * 400, f"Расходы {m:02d}.{y}", d.isoformat(), now),
+        )
+    conn.commit()
+    return redirect(url_for("finance_home"))
+
+
+@app.get("/finance/export.csv")
+def finance_export_csv():
+    conn = get_db()
+    period = request.args.get("period") or "all"
+    start, end, _ = _finance_period_bounds(
+        period, request.args.get("start"), request.args.get("end")
+    )
+    rows = conn.execute(
+        """
+        SELECT e.id, e.expense_date, e.amount, e.description,
+               s.emoji AS sub_emoji, s.name AS sub_name,
+               p.emoji AS parent_emoji, p.name AS parent_name
+        FROM finance_expenses e
+        JOIN finance_subcategories s ON s.id = e.subcategory_id
+        JOIN finance_parent_categories p ON p.id = s.parent_id
+        WHERE e.expense_date >= ? AND e.expense_date <= ?
+        ORDER BY e.expense_date DESC, e.id DESC
+        """,
+        (start.isoformat(), end.isoformat()),
+    ).fetchall()
+    buf = io.StringIO()
+    writer = csv.writer(buf, delimiter=";")
+    writer.writerow(["ID", "Дата", "Сумма", "Группа", "Категория", "Описание"])
+    for r in rows:
+        writer.writerow(
+            [
+                r["id"],
+                r["expense_date"],
+                f"{float(r['amount']):.2f}".replace(".", ","),
+                _finance_category_label(r["parent_emoji"], r["parent_name"]),
+                _finance_category_label(r["sub_emoji"], r["sub_name"]),
+                r["description"] or "",
+            ]
+        )
+    data = buf.getvalue().encode("utf-8-sig")
+    return Response(
+        data,
+        mimetype="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="finance_export.csv"'},
     )
 
 

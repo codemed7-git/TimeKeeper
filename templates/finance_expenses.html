@@ -1,0 +1,168 @@
+{% extends "base.html" %}
+
+{% block title %}Финансы — расходы{% endblock %}
+
+{% block body %}
+<main class="finance" id="finance-expenses">
+  <header class="header">
+    <div>
+      <h1 class="title">Расходы</h1>
+      <p class="subtitle muted">{{ count }} записей · {{ total_fmt }} ₽</p>
+    </div>
+    <div class="finance-header-actions">
+      <button type="button" class="btn btn--primary" data-finance-focus-add>＋ Расход</button>
+      <a class="btn btn--ghost" href="{{ url_for('finance_export_csv', period=period, start=start, end=end) }}">CSV</a>
+    </div>
+  </header>
+
+  {% include "_finance_quick_add.html" %}
+
+  <form class="card finance-filters" method="get" action="{{ url_for('finance_expenses') }}">
+    <div class="finance-filters__head">
+      <div>
+        <h2 class="card-title">Фильтры</h2>
+        <p class="muted">Найдите нужные операции по периоду и категории</p>
+      </div>
+      <a class="btn btn--ghost btn--sm" href="{{ url_for('finance_expenses') }}">Сбросить</a>
+    </div>
+    <div class="finance-period__tabs" role="group" aria-label="Период">
+      {% for key, label in [('today','Сегодня'),('week','Неделя'),('month','Месяц'),('year','Год'),('all','Всё'),('custom','Диапазон')] %}
+      <label class="finance-period__tab{% if period == key %} is-active{% endif %}">
+        <input type="radio" name="period" value="{{ key }}" {% if period == key %}checked{% endif %} onchange="this.form.requestSubmit()">
+        {{ label }}
+      </label>
+      {% endfor %}
+    </div>
+    <div class="finance-filters__row">
+      <label class="field">
+        <span class="field__label">с</span>
+        <input class="input" type="date" name="start" value="{{ start }}">
+      </label>
+      <label class="field">
+        <span class="field__label">по</span>
+        <input class="input" type="date" name="end" value="{{ end }}">
+      </label>
+      <label class="field">
+        <span class="field__label">Группа</span>
+        <select class="input" name="parent_id" data-finance-parent>
+          <option value="">Все</option>
+          {% for p in parents %}
+          <option value="{{ p.id }}" {% if parent_id == p.id %}selected{% endif %}>{{ p.emoji }} {{ p.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        <span class="field__label">Категория</span>
+        <select class="input" name="sub_id" data-finance-sub>
+          <option value="">Все</option>
+          {% for s in subs %}
+          <option value="{{ s.id }}" data-parent="{{ s.parent_id }}" {% if sub_id == s.id %}selected{% endif %}>{{ s.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field field--grow">
+        <span class="field__label">Поиск</span>
+        <input class="input" type="search" name="q" value="{{ q }}" placeholder="Описание или категория">
+      </label>
+      <button type="submit" class="btn btn--ghost">Фильтр</button>
+    </div>
+  </form>
+
+  <section class="card">
+    {% if expenses %}
+    <div class="finance-table-wrap">
+      <table class="finance-table">
+        <thead>
+          <tr>
+            <th>Дата</th>
+            <th>Категория</th>
+            <th>Описание</th>
+            <th class="num">Сумма</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for e in expenses %}
+          <tr>
+            <td>{{ e.date_label }}</td>
+            <td>
+              <span class="finance-cat">{{ e.category }}</span>
+              <span class="muted finance-cat-parent">{{ e.parent }}</span>
+            </td>
+            <td>{{ e.description or '—' }}</td>
+            <td class="num">{{ e.amount_fmt }} ₽</td>
+            <td class="finance-row-actions">
+              <button
+                type="button"
+                class="btn btn--ghost btn--sm"
+                data-finance-edit
+                data-action="{{ url_for('finance_expense_update', expense_id=e.id) }}"
+                data-amount="{{ e.amount }}"
+                data-date="{{ e.expense_date }}"
+                data-parent-id="{{ e.parent_id }}"
+                data-sub-id="{{ e.subcategory_id }}"
+                data-description="{{ e.description }}"
+              >Изменить</button>
+              <form method="post" action="{{ url_for('finance_expense_delete', expense_id=e.id) }}" data-confirm="Удалить расход {{ e.amount_fmt }} ₽?">
+                <input type="hidden" name="next" value="{{ request.full_path }}">
+                <button type="submit" class="btn btn--ghost btn--sm">Удалить</button>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p class="muted">Нет расходов по фильтру.</p>
+    {% endif %}
+  </section>
+</main>
+
+<div class="modal" id="modal-finance-edit" hidden>
+  <div class="modal__backdrop" data-close-modal></div>
+  <div class="modal__dialog finance-edit-dialog" role="dialog" aria-modal="true" aria-labelledby="finance-edit-title" tabindex="-1">
+    <button type="button" class="modal__close" data-close-modal aria-label="Закрыть">&times;</button>
+    <h2 class="modal__title" id="finance-edit-title">Изменить расход</h2>
+    <form method="post" class="stack-form" data-finance-edit-form>
+      <input type="hidden" name="next" value="{{ request.full_path }}">
+      <label class="field">
+        <span class="field__label">Сумма</span>
+        <input class="input" type="text" name="amount" inputmode="decimal" data-finance-edit-amount required>
+      </label>
+      <label class="field">
+        <span class="field__label">Дата</span>
+        <input class="input" type="date" name="expense_date" data-finance-edit-date required>
+      </label>
+      <label class="field">
+        <span class="field__label">Группа</span>
+        <select class="input" data-finance-parent data-finance-edit-parent>
+          {% for p in parents %}
+          <option value="{{ p.id }}">{{ p.emoji }} {{ p.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        <span class="field__label">Категория</span>
+        <select class="input" name="subcategory_id" data-finance-sub data-finance-edit-sub required>
+          {% for s in subs %}
+          <option value="{{ s.id }}" data-parent="{{ s.parent_id }}">{{ s.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        <span class="field__label">Описание</span>
+        <input class="input" type="text" name="description" data-finance-edit-description>
+      </label>
+      <div class="modal__actions">
+        <button type="button" class="btn btn--ghost" data-close-modal>Отмена</button>
+        <button type="submit" class="btn btn--primary">Сохранить</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='finance.js') }}"></script>
+{% endblock %}

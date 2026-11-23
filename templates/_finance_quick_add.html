@@ -1,0 +1,107 @@
+<section class="card finance-quick" id="finance-quick-add" aria-labelledby="finance-quick-title">
+  <div class="finance-quick__head">
+    <div>
+      <h2 class="card-title" id="finance-quick-title">Быстрый расход</h2>
+      <p class="finance-quick__hint muted">Сумма → категория → Enter</p>
+    </div>
+    <span class="finance-shortcut muted" title="Фокус на сумме">Alt + N</span>
+  </div>
+
+  <form
+    method="post"
+    action="{{ url_for('finance_expense_create') }}"
+    class="finance-quick__form"
+    data-finance-expense-form
+  >
+    <input type="hidden" name="next" value="{{ request.full_path if request.query_string else request.path }}">
+    <input type="hidden" name="quick_add" value="1">
+
+    <label class="field finance-quick__amount">
+      <span class="field__label">Сумма, ₽</span>
+      <input
+        class="input finance-amount-input"
+        type="text"
+        name="amount"
+        inputmode="decimal"
+        autocomplete="off"
+        placeholder="0"
+        aria-describedby="finance-amount-help"
+        data-finance-amount-input
+        required
+      >
+    </label>
+
+    <label class="field finance-quick__date-mode">
+      <span class="field__label">Когда</span>
+      <select class="input" data-finance-date-mode aria-label="Дата расхода">
+        <option value="today">Сегодня</option>
+        <option value="yesterday">Вчера</option>
+        <option value="custom">Другая дата…</option>
+      </select>
+      <input class="input finance-quick__custom-date" type="date" name="expense_date" value="{{ today }}" data-finance-date-input required hidden>
+    </label>
+
+    <label class="field finance-quick__parent">
+      <span class="field__label">Группа</span>
+      <select class="input" data-finance-parent>
+        <option value="">Все группы</option>
+        {% for p in parents %}
+        <option value="{{ p.id }}">{{ p.emoji }} {{ p.name }}</option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label class="field finance-quick__category">
+      <span class="field__label">Категория</span>
+      <select class="input" name="subcategory_id" data-finance-sub required>
+        <option value="" selected disabled>Выберите категорию</option>
+        {% for s in subs %}
+        <option value="{{ s.id }}" data-parent="{{ s.parent_id }}">{{ s.parent_label }} — {{ s.label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+
+    <label class="field finance-quick__description">
+      <span class="field__label">Комментарий <span class="muted">· необязательно</span></span>
+      <input
+        class="input"
+        type="text"
+        name="description"
+        list="finance-description-suggestions"
+        autocomplete="off"
+        placeholder="Например, обед"
+      >
+    </label>
+
+    <button type="submit" class="btn btn--primary finance-quick__submit">Добавить</button>
+  </form>
+
+  <datalist id="finance-description-suggestions">
+    {% for description in recent_descriptions %}
+    <option value="{{ description }}"></option>
+    {% endfor %}
+  </datalist>
+
+  <div class="finance-quick__tools" id="finance-amount-help">
+    <div class="finance-quick__amounts" aria-label="Быстрые суммы">
+      <span class="muted">Сумма:</span>
+      {% for amount in (100, 300, 500, 1000) %}
+      <button type="button" class="finance-chip" data-finance-amount="{{ amount }}">{{ amount }}</button>
+      {% endfor %}
+    </div>
+    {% if recent_categories %}
+    <div class="finance-quick__recent" aria-label="Недавние категории">
+      <span class="muted">Недавние:</span>
+      {% for category in recent_categories %}
+      <button
+        type="button"
+        class="finance-chip"
+        data-finance-category="{{ category.id }}"
+        data-finance-parent-id="{{ category.parent_id }}"
+        title="{{ category.parent_label }}"
+      >{{ category.label }}</button>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+</section>

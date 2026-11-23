@@ -14,7 +14,7 @@
   const settingsOpener = document.getElementById("app-settings-open");
   const sidebarEl = document.getElementById("app-sidebar");
   const sidebarPinBtn = document.getElementById("app-sidebar-pin");
-  const NAV_KEYS = ["work_days", "todo", "timer", "knowledge", "tracker", "networking"];
+  const NAV_KEYS = ["work_days", "todo", "timer", "knowledge", "tracker", "networking", "finance"];
   let lastFocused = null;
 
   function applySidebarPinState(pinned) {
