@@ -1,5 +1,5 @@
 <h1 align="center" style="font-size:4em;">TimeKeeper</h1>
-<p align="center" style="font-size:1.5em;"><b>- персональная система контроля рабочего процесса</b></p>
+<p align="center" style="font-size:1.5em;"><b>Локальное приложение для личной продуктивности: рабочие дни, TO-DO, трекер привычек, граф знаний, нетворкинг и финансы</b></p>
 
 <p align="center">
   <img src="static/media/lockup-animated.gif">
@@ -125,3 +125,7 @@ python app.py
 Cursor запускает серверы командой `python`. Пакеты из `requirements.txt` должны стоять в том Python, который доступен по этой команде. Если они установлены только в `venv`, укажите в `.cursor/mcp.json` путь к `venv\Scripts\python.exe`.
 
 Подробности: `agent_mcp/README.md`. Правила для агентов: `AGENTS.md`.
+
+## Шрифты
+
+Шрифт Magistral в этом проекте не используется в коммерческих целях. Права на него принадлежат правообладателю.
