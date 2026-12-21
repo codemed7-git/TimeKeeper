@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+
+{% block title %}Финансы — разбор{% endblock %}
+
+{% block body %}
+<main class="finance" id="finance-breakdown">
+  <header class="header">
+    <div>
+      <h1 class="title">Разбор расходов</h1>
+      <p class="subtitle muted">{{ start_label }} — {{ end_label }} · {{ report.count }} записей · {{ report.total_fmt }} ₽</p>
+    </div>
+  </header>
+
+  <form class="card finance-filters" method="get" action="{{ url_for('finance_breakdown') }}">
+    <div class="finance-period__tabs" role="group" aria-label="Период">
+      {% for key, label in [('month','Месяц'),('year','Год'),('all','Всё'),('custom','Диапазон')] %}
+      <label class="finance-period__tab{% if period == key %} is-active{% endif %}">
+        <input type="radio" name="period" value="{{ key }}" {% if period == key %}checked{% endif %} onchange="this.form.requestSubmit()">
+        {{ label }}
+      </label>
+      {% endfor %}
+    </div>
+    <div class="finance-period__tabs" role="group" aria-label="Как объединять">
+      <label class="finance-period__tab{% if view == 'month' %} is-active{% endif %}">
+        <input type="radio" name="view" value="month" {% if view == 'month' %}checked{% endif %} onchange="this.form.requestSubmit()">
+        По месяцам
+      </label>
+      <label class="finance-period__tab{% if view == 'payee' %} is-active{% endif %}">
+        <input type="radio" name="view" value="payee" {% if view == 'payee' %}checked{% endif %} onchange="this.form.requestSubmit()">
+        По получателям
+      </label>
+    </div>
+    <div class="finance-filters__row">
+      <label class="field">
+        <span class="field__label">с</span>
+        <input class="input" type="date" name="start" value="{{ start }}">
+      </label>
+      <label class="field">
+        <span class="field__label">по</span>
+        <input class="input" type="date" name="end" value="{{ end }}">
+      </label>
+      <label class="field">
+        <span class="field__label">Группа</span>
+        <select class="input" name="parent_id" data-finance-parent>
+          <option value="">Все</option>
+          {% for p in parents %}
+          <option value="{{ p.id }}" {% if parent_id == p.id %}selected{% endif %}>{{ p.emoji }} {{ p.name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field">
+        <span class="field__label">Категория</span>
+        <select class="input" name="sub_id" data-finance-sub>
+          <option value="">Все</option>
+          {% for s in subs %}
+          <option value="{{ s.id }}" data-parent="{{ s.parent_id }}" {% if sub_id == s.id %}selected{% endif %}>{{ s.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label class="field field--grow">
+        <span class="field__label">Поиск</span>
+        <input class="input" type="search" name="q" value="{{ q }}" placeholder="Получатель или категория">
+      </label>
+      <button type="submit" class="btn btn--ghost">Показать</button>
+    </div>
+  </form>
+
+  {% if report.sections %}
+  <div class="finance-break">
+    {% for section in report.sections %}
+    <details class="card finance-break__section">
+      <summary>
+        <span>
+          <strong>{{ section.title }}</strong>
+          <span class="muted">{{ section.meta }} шт.</span>
+        </span>
+        <span class="finance-break__total">{{ section.total_fmt }} ₽</span>
+      </summary>
+      {% if section.formula and section.groups|length > 1 %}
+      <p class="finance-break__formula">{{ section.formula }}</p>
+      {% endif %}
+      {% for group in section.groups %}
+      <details class="finance-break__group">
+        <summary>
+          <span>{{ group.name }}{% if group.count > 1 %} <span class="muted">· {{ group.count }}</span>{% endif %}</span>
+          <strong>{{ group.total_fmt }} ₽</strong>
+        </summary>
+        <ul>
+          {% for item in group['items'] %}
+          <li>
+            <span>{{ item.date_label }}</span>
+            <span class="muted">{{ item.category }}</span>
+            <strong>{{ item.amount_fmt }} ₽</strong>
+          </li>
+          {% endfor %}
+        </ul>
+      </details>
+      {% endfor %}
+    </details>
+    {% endfor %}
+  </div>
+  {% else %}
+  <section class="card"><p class="muted">Нет расходов по этому фильтру.</p></section>
+  {% endif %}
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='finance.js') }}"></script>
+{% endblock %}

@@ -1,22 +1,44 @@
+# Личные данные пользователя: база, загрузки, секреты.
+# Эти файлы остаются на компьютере и никогда не попадают в git.
 timekeeper.db
-static/nw_photos/*
-!static/nw_photos/.gitkeep
+timekeeper.db-*
+*.db
 *.db-journal
-.venv/
-venv/
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+user_data/
 .env
 .env.*
+*.pem
+*.key
+
+# Локальные фото контактов и свои звуки таймера.
+static/nw_photos/*
+!static/nw_photos/.gitkeep
+static/timer_sounds/custom/*
+!static/timer_sounds/custom/.gitkeep
+
+# Python и сборка.
+.venv/
+venv/
 __pycache__/
 *.py[cod]
 *.egg-info/
 dist/
 build/
-user_data/
+
+# ОС и IDE.
 .DS_Store
 Thumbs.db
 .idea/
 .vscode/
-logos/
-static/timer_sounds/custom/*
-!static/timer_sounds/custom/.gitkeep
 /IDEA
+
+# Локальное состояние Cursor. Общий MCP-конфиг можно хранить в репозитории.
+.cursor/*
+!.cursor/mcp.json
+
+# Исходники логотипов, в приложение не входят.
+logos/

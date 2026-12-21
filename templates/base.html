@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f1218">
+  <meta name="theme-color" content="#050608">
   <title>{% block title %}Учёт времени{% endblock %}</title>
   <script>
     (function () {
@@ -13,13 +13,18 @@
         if (theme !== 'light' && theme !== 'dark') theme = 'dark';
         var styles = ['midnight', 'forest', 'sunset', 'graphite', 'ocean'];
         if (styles.indexOf(style) < 0) style = 'midnight';
+        var glass = localStorage.getItem('tk-glass');
+        if (glass !== '0' && glass !== '1') glass = '1';
         localStorage.setItem('tk-theme', theme);
         localStorage.setItem('tk-style', style);
+        localStorage.setItem('tk-glass', glass);
         document.documentElement.setAttribute('data-theme', theme);
         document.documentElement.setAttribute('data-style', style);
+        document.documentElement.setAttribute('data-glass', glass === '1' ? 'on' : 'off');
       } catch (e) {
         document.documentElement.setAttribute('data-theme', 'dark');
         document.documentElement.setAttribute('data-style', 'midnight');
+        document.documentElement.setAttribute('data-glass', 'on');
       }
       try {
         var hiddenNav = JSON.parse(localStorage.getItem('tk-nav-hidden') || '[]');
@@ -242,6 +247,26 @@
             Светлая
           </button>
         </div>
+      </section>
+
+      <section class="settings-section">
+        <h3 class="settings-section__title">Оформление</h3>
+        <label class="settings-switch" for="settings-glass-toggle">
+          <span class="settings-switch__text">
+            <span class="settings-switch__name">Liquid Glass</span>
+            <span class="settings-switch__desc muted">Стекло, blur и атмосферный фон</span>
+          </span>
+          <input
+            type="checkbox"
+            id="settings-glass-toggle"
+            class="settings-switch__input"
+            data-glass-toggle
+            checked
+          >
+          <span class="settings-switch__track" aria-hidden="true">
+            <span class="settings-switch__thumb"></span>
+          </span>
+        </label>
       </section>
 
       <section class="settings-section">

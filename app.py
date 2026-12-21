@@ -17,6 +17,8 @@ from uuid import uuid4
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 from werkzeug.utils import secure_filename
 
+from agent_mcp.knowledge_guard import ensure_schema as ensure_knowledge_private_schema
+
 
 def is_frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
@@ -225,6 +227,7 @@ def _migrate_todo(conn):
             "CREATE INDEX IF NOT EXISTS idx_todo_columns_parent_card ON todo_columns(parent_card_id)"
         )
         conn.commit()
+    _ensure_todo_external_key(conn)
 
 
 def _migrate_timer(conn):
@@ -261,7 +264,8 @@ def _migrate_knowledge(conn):
             title_norm TEXT NOT NULL UNIQUE,
             body TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
+            updated_at TEXT NOT NULL,
+            is_private INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS knowledge_links (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -275,6 +279,7 @@ def _migrate_knowledge(conn):
         CREATE INDEX IF NOT EXISTS idx_knowledge_links_target_norm ON knowledge_links(target_title_norm);
         """
     )
+    ensure_knowledge_private_schema(conn)
     conn.commit()
 
 
@@ -429,6 +434,16 @@ def _migrate_finance(conn):
             ON finance_expenses(subcategory_id);
         CREATE INDEX IF NOT EXISTS idx_finance_sub_parent
             ON finance_subcategories(parent_id, sort_order, id);
+        CREATE TABLE IF NOT EXISTS finance_incomes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            category TEXT NOT NULL,
+            amount REAL NOT NULL,
+            description TEXT NOT NULL DEFAULT '',
+            income_date TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_finance_incomes_date
+            ON finance_incomes(income_date DESC, id DESC);
         """
     )
     conn.commit()
@@ -509,9 +524,10 @@ def resolve_incoming_links(conn, note_id: int, title_norm: str) -> None:
 
 
 def list_knowledge_notes(conn) -> list[dict]:
+    ensure_knowledge_private_schema(conn)
     rows = conn.execute(
         """
-        SELECT n.id, n.title, n.body, n.created_at, n.updated_at,
+        SELECT n.id, n.title, n.body, n.created_at, n.updated_at, n.is_private,
                (SELECT COUNT(*) FROM knowledge_links l WHERE l.source_id = n.id) AS out_count,
                (SELECT COUNT(*) FROM knowledge_links l WHERE l.target_id = n.id) AS in_count
         FROM knowledge_notes n
@@ -525,6 +541,7 @@ def list_knowledge_notes(conn) -> list[dict]:
             "body": r["body"],
             "created_at": r["created_at"],
             "updated_at": r["updated_at"],
+            "is_private": bool(r["is_private"]),
             "out_count": r["out_count"],
             "in_count": r["in_count"],
         }
@@ -533,9 +550,10 @@ def list_knowledge_notes(conn) -> list[dict]:
 
 
 def get_knowledge_note(conn, note_id: int) -> dict | None:
+    ensure_knowledge_private_schema(conn)
     row = conn.execute(
         """
-        SELECT id, title, title_norm, body, created_at, updated_at
+        SELECT id, title, title_norm, body, created_at, updated_at, is_private
         FROM knowledge_notes WHERE id = ?
         """,
         (note_id,),
@@ -568,16 +586,26 @@ def get_knowledge_note(conn, note_id: int) -> dict | None:
         "body": row["body"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
+        "is_private": bool(row["is_private"]),
         "outgoing": [
-            {"title": r["target_title"], "id": r["target_id"]} for r in outgoing
+            {"title": r["target_title"], "id": r["target_id"]}
+            for r in outgoing
         ],
-        "incoming": [{"id": r["id"], "title": r["title"]} for r in incoming],
+        "incoming": [
+            {"id": r["id"], "title": r["title"]}
+            for r in incoming
+        ],
     }
 
 
 def build_knowledge_graph(conn) -> dict:
+    ensure_knowledge_private_schema(conn)
     notes = conn.execute(
-        "SELECT id, title, title_norm FROM knowledge_notes ORDER BY title COLLATE NOCASE"
+        """
+        SELECT id, title, title_norm, is_private
+        FROM knowledge_notes
+        ORDER BY title COLLATE NOCASE
+        """
     ).fetchall()
     links = conn.execute(
         """
@@ -597,6 +625,7 @@ def build_knowledge_graph(conn) -> dict:
                 "note_id": n["id"],
                 "title": n["title"],
                 "resolved": True,
+                "is_private": bool(n["is_private"]),
             }
         )
 
@@ -624,6 +653,7 @@ def build_knowledge_graph(conn) -> dict:
                 "note_id": None,
                 "title": title,
                 "resolved": False,
+                "is_private": False,
             }
         )
 
@@ -807,6 +837,32 @@ def _migrate_timer_sound_fields(conn):
     conn.commit()
 
 
+def _ensure_todo_external_key(conn) -> None:
+    """Стабильный ключ карточки для агентов (MCP), без привязки к автосинку."""
+    if "external_key" not in _table_columns(conn, "todo_cards"):
+        conn.execute("ALTER TABLE todo_cards ADD COLUMN external_key TEXT")
+    conn.execute(
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_todo_cards_external_key
+        ON todo_cards(external_key)
+        WHERE external_key IS NOT NULL AND external_key != ''
+        """
+    )
+    conn.commit()
+
+
+def _normalize_external_key(value) -> str | None:
+    key = str(value or "").strip()
+    return key or None
+
+
+def _todo_payload():
+    if request.is_json:
+        data = request.get_json(silent=True) or {}
+        return data if isinstance(data, dict) else {}
+    return request.form
+
+
 def create_default_todo_columns(conn, project_id: int):
     for order, (title, color_key) in enumerate(DEFAULT_TODO_COLUMNS):
         conn.execute(
@@ -843,6 +899,8 @@ def count_archived_todo_projects(conn) -> int:
 
 def _todo_card_with_subtasks(conn, card_row) -> dict:
     card = dict(card_row)
+    if "external_key" in card:
+        card["external_key"] = card["external_key"] or None
     row = conn.execute(
         """
         SELECT
@@ -883,7 +941,7 @@ def _todo_columns_with_cards(conn, filter_sql: str, filter_param) -> list[dict]:
             _todo_card_with_subtasks(conn, c)
             for c in conn.execute(
                 """
-                SELECT id, title, note, sort_order, created_at
+                SELECT id, title, note, sort_order, created_at, external_key
                 FROM todo_cards
                 WHERE column_id = ?
                 ORDER BY sort_order ASC, id ASC
@@ -1461,7 +1519,8 @@ def init_db():
             title_norm TEXT NOT NULL UNIQUE,
             body TEXT NOT NULL DEFAULT '',
             created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
+            updated_at TEXT NOT NULL,
+            is_private INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS knowledge_links (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -3204,6 +3263,23 @@ def todo_project_view(project_id: int):
     )
 
 
+@app.get("/todo/git-workspace")
+def todo_git_workspace():
+    """Прямой вход на обычную TO-DO доску GitWorkSpace."""
+    conn = get_db()
+    project = conn.execute(
+        """
+        SELECT id FROM todo_projects
+        WHERE lower(title) = 'gitworkspace' AND archived = 0
+        ORDER BY id ASC
+        LIMIT 1
+        """
+    ).fetchone()
+    if not project:
+        abort(404)
+    return redirect(url_for("todo_project_view", project_id=project["id"]))
+
+
 @app.get("/api/todo/version")
 def api_todo_version():
     """Отпечаток всех данных TO-DO: меняется при любом изменении (для автообновления страницы)."""
@@ -3212,7 +3288,7 @@ def api_todo_version():
     for sql in (
         "SELECT id, title, note, sort_order, archived FROM todo_projects ORDER BY id",
         "SELECT id, project_id, title, color_key, sort_order, collapsed, parent_card_id FROM todo_columns ORDER BY id",
-        "SELECT id, column_id, title, note, sort_order FROM todo_cards ORDER BY id",
+        "SELECT id, column_id, title, note, sort_order, external_key FROM todo_cards ORDER BY id",
     ):
         for row in conn.execute(sql):
             h.update(repr(tuple(row)).encode("utf-8"))
@@ -3243,6 +3319,109 @@ def api_todo_card_subboard(card_id: int):
         abort(404)
     columns = _todo_columns_with_cards(conn, "parent_card_id = ?", card_id)
     return jsonify({"card_id": card_id, "columns": columns})
+
+
+@app.get("/api/todo/projects/by-title")
+def api_todo_project_by_title():
+    title = (request.args.get("title") or "").strip()
+    project = _todo_find_project(get_db(), title=title)
+    if not project:
+        return jsonify({"error": "project not found"}), 404
+    board = get_todo_board(get_db(), project["id"])
+    return jsonify(board)
+
+
+@app.get("/api/todo/cards/by-key")
+def api_todo_card_by_key():
+    external_key = _normalize_external_key(request.args.get("external_key"))
+    if not external_key:
+        return jsonify({"error": "external_key required"}), 400
+    row = _todo_card_by_key(get_db(), external_key)
+    if not row:
+        return jsonify({"error": "card not found"}), 404
+    return jsonify(_todo_card_public(row))
+
+
+@app.post("/api/todo/cards/upsert")
+def api_todo_card_upsert():
+    """Создать или обновить карточку по external_key. Для агентов через MCP."""
+    payload = request.get_json(silent=True) or {}
+    external_key = _normalize_external_key(payload.get("external_key"))
+    title = str(payload.get("title") or "").strip()
+    note = str(payload.get("note") or "").strip()
+    if not external_key:
+        return jsonify({"ok": False, "error": "external_key required"}), 400
+    if not title:
+        return jsonify({"ok": False, "error": "title required"}), 400
+
+    conn = get_db()
+    project = _todo_find_project(
+        conn,
+        project_id=payload.get("project_id"),
+        title=payload.get("project") or payload.get("project_title"),
+    )
+    if not project:
+        return jsonify({"ok": False, "error": "project not found"}), 404
+
+    column = _todo_find_column(
+        conn,
+        project["id"],
+        column_id=payload.get("column_id"),
+        column_title=payload.get("column") or payload.get("column_title"),
+    )
+    existing = _todo_card_by_key(conn, external_key)
+
+    if existing:
+        if existing["project_id"] != project["id"]:
+            return jsonify({"ok": False, "error": "external_key belongs to another project"}), 409
+        if column is None:
+            column = conn.execute(
+                "SELECT id, title, project_id FROM todo_columns WHERE id = ?",
+                (existing["column_id"],),
+            ).fetchone()
+        conn.execute(
+            "UPDATE todo_cards SET title = ?, note = ? WHERE id = ?",
+            (title, note, existing["id"]),
+        )
+        if column and existing["column_id"] != column["id"]:
+            _todo_move_card_to_column(conn, existing["id"], column["id"])
+        conn.commit()
+        row = _todo_card_by_id(conn, existing["id"])
+        return jsonify({"ok": True, "created": False, "card": _todo_card_public(row)})
+
+    if not column:
+        return jsonify({"ok": False, "error": "column not found"}), 404
+    max_order = conn.execute(
+        "SELECT COALESCE(MAX(sort_order), -1) FROM todo_cards WHERE column_id = ?",
+        (column["id"],),
+    ).fetchone()[0]
+    cur = conn.execute(
+        """
+        INSERT INTO todo_cards (column_id, title, note, sort_order, created_at, external_key)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        (column["id"], title, note, max_order + 1, iso(utc_now()), external_key),
+    )
+    conn.commit()
+    row = _todo_card_by_id(conn, cur.lastrowid)
+    return jsonify({"ok": True, "created": True, "card": _todo_card_public(row)}), 201
+
+
+@app.post("/api/todo/cards/by-key/delete")
+def api_todo_card_delete_by_key():
+    payload = request.get_json(silent=True) or {}
+    external_key = _normalize_external_key(
+        payload.get("external_key") or request.args.get("external_key")
+    )
+    if not external_key:
+        return jsonify({"ok": False, "error": "external_key required"}), 400
+    conn = get_db()
+    row = _todo_card_by_key(conn, external_key)
+    if not row:
+        return jsonify({"ok": False, "error": "card not found"}), 404
+    conn.execute("DELETE FROM todo_cards WHERE id = ?", (row["id"],))
+    conn.commit()
+    return jsonify({"ok": True, "id": row["id"], "external_key": external_key})
 
 
 def _md_inline(text: str) -> str:
@@ -3456,10 +3635,152 @@ def todo_reorder_columns():
     return jsonify({"ok": True})
 
 
+def _todo_card_by_id(conn, card_id: int):
+    return conn.execute(
+        """
+        SELECT c.id, c.column_id, c.title, c.note, c.sort_order, c.created_at, c.external_key,
+               col.project_id, col.title AS column_title
+        FROM todo_cards c
+        JOIN todo_columns col ON col.id = c.column_id
+        WHERE c.id = ?
+        """,
+        (card_id,),
+    ).fetchone()
+
+
+def _todo_card_by_key(conn, external_key: str):
+    return conn.execute(
+        """
+        SELECT c.id, c.column_id, c.title, c.note, c.sort_order, c.created_at, c.external_key,
+               col.project_id, col.title AS column_title
+        FROM todo_cards c
+        JOIN todo_columns col ON col.id = c.column_id
+        WHERE c.external_key = ?
+        """,
+        (external_key,),
+    ).fetchone()
+
+
+def _todo_card_public(row) -> dict:
+    return {
+        "id": row["id"],
+        "column_id": row["column_id"],
+        "column_title": row["column_title"],
+        "project_id": row["project_id"],
+        "title": row["title"],
+        "note": row["note"],
+        "sort_order": row["sort_order"],
+        "created_at": row["created_at"],
+        "external_key": row["external_key"] or None,
+    }
+
+
+def _todo_external_key_clash(conn, external_key: str, exclude_id: int | None = None):
+    if exclude_id is None:
+        return conn.execute(
+            "SELECT id FROM todo_cards WHERE external_key = ?",
+            (external_key,),
+        ).fetchone()
+    return conn.execute(
+        "SELECT id FROM todo_cards WHERE external_key = ? AND id != ?",
+        (external_key, exclude_id),
+    ).fetchone()
+
+
+def _todo_find_project(conn, project_id=None, title: str | None = None):
+    if project_id is not None:
+        try:
+            project_id = int(project_id)
+        except (TypeError, ValueError):
+            return None
+        return conn.execute(
+            "SELECT id, title, note, created_at, archived FROM todo_projects WHERE id = ?",
+            (project_id,),
+        ).fetchone()
+    name = (title or "").strip()
+    if not name:
+        return None
+    return conn.execute(
+        """
+        SELECT id, title, note, created_at, archived
+        FROM todo_projects
+        WHERE lower(title) = lower(?) AND archived = 0
+        ORDER BY id ASC
+        LIMIT 1
+        """,
+        (name,),
+    ).fetchone()
+
+
+def _todo_find_column(conn, project_id: int, column_id=None, column_title: str | None = None):
+    if column_id is not None and str(column_id).strip() != "":
+        try:
+            column_id = int(column_id)
+        except (TypeError, ValueError):
+            return None
+        return conn.execute(
+            """
+            SELECT id, title, project_id
+            FROM todo_columns
+            WHERE id = ? AND project_id = ? AND parent_card_id IS NULL
+            """,
+            (column_id, project_id),
+        ).fetchone()
+    name = (column_title or "").strip()
+    if not name:
+        return None
+    return conn.execute(
+        """
+        SELECT id, title, project_id
+        FROM todo_columns
+        WHERE project_id = ? AND parent_card_id IS NULL AND title = ?
+        ORDER BY sort_order ASC, id ASC
+        LIMIT 1
+        """,
+        (project_id, name),
+    ).fetchone()
+
+
+def _todo_move_card_to_column(conn, card_id: int, column_id: int) -> None:
+    card = conn.execute(
+        "SELECT id, column_id FROM todo_cards WHERE id = ?",
+        (card_id,),
+    ).fetchone()
+    if not card or card["column_id"] == column_id:
+        return
+    old_ids = [
+        r["id"]
+        for r in conn.execute(
+            """
+            SELECT id FROM todo_cards
+            WHERE column_id = ? AND id != ?
+            ORDER BY sort_order ASC, id ASC
+            """,
+            (card["column_id"], card_id),
+        )
+    ]
+    _reindex_todo_column(conn, card["column_id"], old_ids)
+    target_ids = [
+        r["id"]
+        for r in conn.execute(
+            """
+            SELECT id FROM todo_cards
+            WHERE column_id = ?
+            ORDER BY sort_order ASC, id ASC
+            """,
+            (column_id,),
+        )
+    ]
+    target_ids.append(card_id)
+    _reindex_todo_column(conn, column_id, target_ids)
+
+
 @app.post("/todo/columns/<int:column_id>/cards")
 def todo_create_card(column_id: int):
-    title = (request.form.get("title") or "").strip()
-    note = (request.form.get("note") or "").strip()
+    payload = _todo_payload()
+    title = str(payload.get("title") or "").strip()
+    note = str(payload.get("note") or "").strip()
+    external_key = _normalize_external_key(payload.get("external_key"))
     conn = get_db()
     col = conn.execute(
         "SELECT id, project_id FROM todo_columns WHERE id = ?",
@@ -3471,21 +3792,28 @@ def todo_create_card(column_id: int):
         if _wants_json():
             return jsonify({"error": "title required"}), 400
         return redirect(url_for("todo_project_view", project_id=col["project_id"]))
+    if external_key and _todo_external_key_clash(conn, external_key):
+        if _wants_json():
+            return jsonify({"error": "external_key already exists"}), 409
+        return redirect(url_for("todo_project_view", project_id=col["project_id"]))
     max_order = conn.execute(
         "SELECT COALESCE(MAX(sort_order), -1) FROM todo_cards WHERE column_id = ?",
         (column_id,),
     ).fetchone()[0]
     cur = conn.execute(
         """
-        INSERT INTO todo_cards (column_id, title, note, sort_order, created_at)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO todo_cards (column_id, title, note, sort_order, created_at, external_key)
+        VALUES (?, ?, ?, ?, ?, ?)
         """,
-        (column_id, title, note, max_order + 1, iso(utc_now())),
+        (column_id, title, note, max_order + 1, iso(utc_now()), external_key),
     )
     conn.commit()
     if _wants_json():
         card_row = conn.execute(
-            "SELECT id, title, note, sort_order, created_at FROM todo_cards WHERE id = ?",
+            """
+            SELECT id, title, note, sort_order, created_at, external_key
+            FROM todo_cards WHERE id = ?
+            """,
             (cur.lastrowid,),
         ).fetchone()
         return jsonify({"ok": True, "card": _todo_card_with_subtasks(conn, card_row)})
@@ -3494,12 +3822,13 @@ def todo_create_card(column_id: int):
 
 @app.post("/todo/cards/<int:card_id>/update")
 def todo_update_card(card_id: int):
-    title = (request.form.get("title") or "").strip()
-    note = (request.form.get("note") or "").strip()
+    payload = _todo_payload()
+    title = str(payload.get("title") or "").strip()
+    note = str(payload.get("note") or "").strip()
     conn = get_db()
     card = conn.execute(
         """
-        SELECT c.id, col.project_id
+        SELECT c.id, c.external_key, col.project_id
         FROM todo_cards c
         JOIN todo_columns col ON col.id = c.column_id
         WHERE c.id = ?
@@ -3512,13 +3841,30 @@ def todo_update_card(card_id: int):
         if _wants_json():
             return jsonify({"error": "title required"}), 400
         return redirect(url_for("todo_project_view", project_id=card["project_id"]))
+    external_key = card["external_key"]
+    if "external_key" in payload:
+        external_key = _normalize_external_key(payload.get("external_key"))
+        if external_key and _todo_external_key_clash(conn, external_key, exclude_id=card_id):
+            if _wants_json():
+                return jsonify({"error": "external_key already exists"}), 409
+            return redirect(url_for("todo_project_view", project_id=card["project_id"]))
     conn.execute(
-        "UPDATE todo_cards SET title = ?, note = ? WHERE id = ?",
-        (title, note, card_id),
+        "UPDATE todo_cards SET title = ?, note = ?, external_key = ? WHERE id = ?",
+        (title, note, external_key, card_id),
     )
     conn.commit()
     if _wants_json():
-        return jsonify({"ok": True, "card": {"id": card_id, "title": title, "note": note}})
+        return jsonify(
+            {
+                "ok": True,
+                "card": {
+                    "id": card_id,
+                    "title": title,
+                    "note": note,
+                    "external_key": external_key,
+                },
+            }
+        )
     return redirect(url_for("todo_project_view", project_id=card["project_id"]))
 
 
@@ -3842,10 +4188,12 @@ def api_knowledge_create_note():
     data = request.get_json(silent=True) or {}
     title = re.sub(r"\s+", " ", (data.get("title") or "").strip())
     body = data.get("body") if isinstance(data.get("body"), str) else ""
+    is_private = 1 if data.get("is_private") else 0
     if not title:
         return jsonify({"error": "Укажите название"}), 400
     title_norm = normalize_note_title(title)
     conn = get_db()
+    ensure_knowledge_private_schema(conn)
     exists = conn.execute(
         "SELECT id FROM knowledge_notes WHERE title_norm = ?",
         (title_norm,),
@@ -3855,10 +4203,10 @@ def api_knowledge_create_note():
     now = iso(utc_now())
     cur = conn.execute(
         """
-        INSERT INTO knowledge_notes (title, title_norm, body, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO knowledge_notes (title, title_norm, body, created_at, updated_at, is_private)
+        VALUES (?, ?, ?, ?, ?, ?)
         """,
-        (title, title_norm, body, now, now),
+        (title, title_norm, body, now, now, is_private),
     )
     note_id = cur.lastrowid
     rebuild_note_links(conn, note_id, body)
@@ -3872,6 +4220,7 @@ def api_knowledge_create_note():
 def api_knowledge_update_note(note_id: int):
     data = request.get_json(silent=True) or {}
     conn = get_db()
+    ensure_knowledge_private_schema(conn)
     existing = conn.execute(
         "SELECT id, title_norm FROM knowledge_notes WHERE id = ?",
         (note_id,),
@@ -3904,6 +4253,10 @@ def api_knowledge_update_note(note_id: int):
             return jsonify({"error": "Некорректный текст"}), 400
         updates.append("body = ?")
         values.append(body)
+
+    if "is_private" in data:
+        updates.append("is_private = ?")
+        values.append(1 if data.get("is_private") else 0)
 
     if not updates:
         note = get_knowledge_note(conn, note_id)
@@ -3979,6 +4332,7 @@ def api_knowledge_update_note(note_id: int):
 @app.post("/api/knowledge/notes/<int:note_id>/delete")
 def api_knowledge_delete_note(note_id: int):
     conn = get_db()
+    ensure_knowledge_private_schema(conn)
     row = conn.execute(
         "SELECT id, title, title_norm FROM knowledge_notes WHERE id = ?",
         (note_id,),
@@ -8915,6 +9269,18 @@ def _finance_unallocated_sub_id(conn) -> int:
     return sub_id
 
 
+def _finance_income_sum(conn, start: date, end: date) -> float:
+    row = conn.execute(
+        """
+        SELECT COALESCE(SUM(amount), 0) AS total
+        FROM finance_incomes
+        WHERE income_date >= ? AND income_date <= ?
+        """,
+        (start.isoformat(), end.isoformat()),
+    ).fetchone()
+    return float(row["total"] or 0)
+
+
 def _finance_sum(conn, start: date, end: date) -> float:
     row = conn.execute(
         """
@@ -9117,6 +9483,123 @@ def _finance_recent(conn, limit: int = 15, start: date | None = None, end: date 
     return out
 
 
+def _finance_month_span(start: date, end: date) -> list[tuple[int, int]]:
+    months = []
+    year, month = start.year, start.month
+    while (year, month) <= (end.year, end.month):
+        months.append((year, month))
+        month += 1
+        if month > 12:
+            month = 1
+            year += 1
+    return months
+
+
+def _finance_monthly_flow(conn, start: date, end: date) -> list[dict]:
+    expenses = {
+        row["ym"]: float(row["total"])
+        for row in conn.execute(
+            """
+            SELECT substr(expense_date, 1, 7) AS ym, COALESCE(SUM(amount), 0) AS total
+            FROM finance_expenses
+            WHERE expense_date >= ? AND expense_date <= ?
+            GROUP BY ym
+            """,
+            (start.isoformat(), end.isoformat()),
+        )
+    }
+    incomes = {
+        row["ym"]: float(row["total"])
+        for row in conn.execute(
+            """
+            SELECT substr(income_date, 1, 7) AS ym, COALESCE(SUM(amount), 0) AS total
+            FROM finance_incomes
+            WHERE income_date >= ? AND income_date <= ?
+            GROUP BY ym
+            """,
+            (start.isoformat(), end.isoformat()),
+        )
+    }
+    out = []
+    for year, month in _finance_month_span(start, end):
+        key = f"{year:04d}-{month:02d}"
+        expense = expenses.get(key, 0.0)
+        income = incomes.get(key, 0.0)
+        out.append(
+            {
+                "label": f"{month:02d}.{str(year)[2:]}",
+                "expense": expense,
+                "income": income,
+                "balance": income - expense,
+                "expense_fmt": _finance_money(expense),
+                "income_fmt": _finance_money(income),
+                "balance_fmt": _finance_money(income - expense),
+            }
+        )
+    return out
+
+
+def _finance_income_breakdown(conn, start: date, end: date) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT category, COALESCE(SUM(amount), 0) AS total, COUNT(*) AS cnt
+        FROM finance_incomes
+        WHERE income_date >= ? AND income_date <= ?
+        GROUP BY category
+        ORDER BY total DESC
+        """,
+        (start.isoformat(), end.isoformat()),
+    ).fetchall()
+    out = []
+    for index, row in enumerate(rows):
+        total = float(row["total"])
+        out.append(
+            {
+                "label": row["category"],
+                "total": total,
+                "total_fmt": _finance_money(total),
+                "count": int(row["cnt"]),
+                "color": FINANCE_CHART_COLORS[index % len(FINANCE_CHART_COLORS)],
+            }
+        )
+    return out
+
+
+def _finance_weekday(conn, start: date, end: date) -> list[dict]:
+    totals = [0.0] * 7
+    rows = conn.execute(
+        """
+        SELECT expense_date AS d, COALESCE(SUM(amount), 0) AS total
+        FROM finance_expenses
+        WHERE expense_date >= ? AND expense_date <= ?
+        GROUP BY expense_date
+        """,
+        (start.isoformat(), end.isoformat()),
+    ).fetchall()
+    occurred = [0] * 7
+    cur = start
+    while cur <= end:
+        occurred[cur.weekday()] += 1
+        cur += timedelta(days=1)
+    for row in rows:
+        weekday = date.fromisoformat(row["d"]).weekday()
+        totals[weekday] += float(row["total"])
+    labels = ("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+    out = []
+    for index, label in enumerate(labels):
+        days = occurred[index] or 1
+        average = totals[index] / days
+        out.append(
+            {
+                "label": label,
+                "total": average,
+                "total_fmt": _finance_money(average),
+                "sum_fmt": _finance_money(totals[index]),
+            }
+        )
+    return out
+
+
 def _finance_dashboard(conn, start: date, end: date) -> dict:
     total = _finance_sum(conn, start, end)
     count = _finance_count(conn, start, end)
@@ -9126,6 +9609,13 @@ def _finance_dashboard(conn, start: date, end: date) -> dict:
     delta = total - prev_total
     delta_pct = (delta / prev_total * 100) if prev_total else (100.0 if total else 0.0)
     by_parent = _finance_by_parent(conn, start, end)
+    spend_parents = [item for item in by_parent if item["total"] > 0]
+    spend_sum = sum(item["total"] for item in spend_parents) or 1.0
+    spend_parents = [
+        {**item, "percent": round(item["total"] / spend_sum * 100, 1)}
+        for item in spend_parents
+    ]
+    income = _finance_income_sum(conn, start, end)
     return {
         "total": total,
         "total_fmt": _finance_money(total),
@@ -9138,12 +9628,18 @@ def _finance_dashboard(conn, start: date, end: date) -> dict:
         "delta_fmt": _finance_money(abs(delta)),
         "delta_pct": round(delta_pct, 1),
         "delta_up": delta > 0,
-        "by_parent": by_parent,
-        "by_sub": _finance_by_subcategory(conn, start, end),
+        "by_parent": spend_parents,
+        "by_sub": [item for item in _finance_by_subcategory(conn, start, end) if item["total"] > 0],
         "daily": _finance_daily_series(conn, start, end),
-        "monthly": _finance_monthly_trend(conn, 12),
+        "monthly": _finance_monthly_flow(conn, start, end),
+        "weekday": _finance_weekday(conn, start, end),
+        "income_breakdown": _finance_income_breakdown(conn, start, end),
         "recent": _finance_recent(conn, 12, start, end),
-        "top_category": by_parent[0] if by_parent else None,
+        "top_category": spend_parents[0] if spend_parents else None,
+        "income": income,
+        "income_fmt": _finance_money(income),
+        "balance_fmt": _finance_money(income - total),
+        "spend_share": round(total / income * 100, 1) if income else None,
     }
 
 
@@ -9166,6 +9662,7 @@ def finance_home():
         chart_parents=dash["by_parent"],
         chart_daily=dash["daily"],
         chart_monthly=dash["monthly"],
+        chart_weekday=dash["weekday"],
         subs=_finance_list_subs(conn),
         parents=_finance_list_parents(conn),
         recent_categories=_finance_recent_categories(conn),
@@ -9174,20 +9671,16 @@ def finance_home():
     )
 
 
-@app.get("/finance/expenses")
-def finance_expenses():
-    conn = get_db()
-    period = request.args.get("period") or "month"
-    start, end, period = _finance_period_bounds(
-        period, request.args.get("start"), request.args.get("end")
-    )
-    parent_id = request.args.get("parent_id", type=int)
-    sub_id = request.args.get("sub_id", type=int)
-    q = (request.args.get("q") or "").strip()
+_FINANCE_MONTHS = (
+    "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+    "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь",
+)
 
+
+def _finance_breakdown_rows(conn, start, end, parent_id, sub_id, q):
     sql = """
-        SELECT e.id, e.amount, e.description, e.expense_date, e.created_at,
-               s.id AS subcategory_id, s.name AS sub_name, s.emoji AS sub_emoji,
+        SELECT e.id, e.amount, e.description, e.expense_date,
+               s.name AS sub_name, s.emoji AS sub_emoji,
                p.id AS parent_id, p.name AS parent_name, p.emoji AS parent_emoji
         FROM finance_expenses e
         JOIN finance_subcategories s ON s.id = e.subcategory_id
@@ -9205,8 +9698,192 @@ def finance_expenses():
         sql += " AND (e.description LIKE ? OR s.name LIKE ? OR p.name LIKE ?)"
         like = f"%{q}%"
         params.extend([like, like, like])
-    sql += " ORDER BY e.expense_date DESC, e.id DESC LIMIT 500"
-    rows = conn.execute(sql, params).fetchall()
+    sql += " ORDER BY e.expense_date, e.id"
+    return conn.execute(sql, params).fetchall()
+
+
+def _finance_payee_groups(items):
+    grouped = {}
+    for item in items:
+        grouped.setdefault(item["payee"], []).append(item)
+    groups = []
+    for name, payments in grouped.items():
+        total = sum(payment["amount"] for payment in payments)
+        groups.append(
+            {
+                "name": name,
+                "total": total,
+                "total_fmt": _finance_money(total),
+                "count": len(payments),
+                "items": payments,
+            }
+        )
+    groups.sort(key=lambda group: (-abs(group["total"]), group["name"]))
+    return groups
+
+
+def _finance_formula(groups, total):
+    if len(groups) < 2:
+        return _finance_money(total) + " ₽"
+    parts = " + ".join(
+        f"{group['name']} {_finance_money(group['total'])}" for group in groups
+    )
+    return f"{parts} = {_finance_money(total)} ₽"
+
+
+def _finance_breakdown(conn, start, end, parent_id, sub_id, q, view):
+    items = []
+    for row in _finance_breakdown_rows(conn, start, end, parent_id, sub_id, q):
+        paid = date.fromisoformat(row["expense_date"])
+        items.append(
+            {
+                "date": row["expense_date"],
+                "date_label": paid.strftime("%d.%m.%Y"),
+                "month": paid.strftime("%Y-%m"),
+                "month_label": f"{_FINANCE_MONTHS[paid.month - 1]} {paid.year}",
+                "amount": float(row["amount"]),
+                "amount_fmt": _finance_money(float(row["amount"])),
+                "payee": (row["description"] or "").strip() or _finance_category_label(row["sub_emoji"], row["sub_name"]),
+                "category": _finance_category_label(row["sub_emoji"], row["sub_name"]),
+                "parent": _finance_category_label(row["parent_emoji"], row["parent_name"]),
+            }
+        )
+    total = sum(item["amount"] for item in items)
+    sections = []
+    if view == "payee":
+        for group in _finance_payee_groups(items):
+            months = {}
+            for item in group["items"]:
+                months.setdefault(item["month"], {"label": item["month_label"], "items": []})
+                months[item["month"]]["items"].append(item)
+            month_rows = []
+            for key in sorted(months, reverse=True):
+                month_items = months[key]["items"]
+                month_total = sum(item["amount"] for item in month_items)
+                month_rows.append(
+                    {
+                        "label": months[key]["label"],
+                        "total_fmt": _finance_money(month_total),
+                        "items": month_items,
+                    }
+                )
+            sections.append(
+                {
+                    "title": group["name"],
+                    "meta": group["count"],
+                    "total_fmt": group["total_fmt"],
+                    "formula": "",
+                    "groups": [
+                        {
+                            "name": month["label"],
+                            "total_fmt": month["total_fmt"],
+                            "count": len(month["items"]),
+                            "items": month["items"],
+                        }
+                        for month in month_rows
+                    ],
+                }
+            )
+    else:
+        months = {}
+        for item in items:
+            months.setdefault(item["month"], {"label": item["month_label"], "items": []})
+            months[item["month"]]["items"].append(item)
+        for key in sorted(months, reverse=True):
+            month_items = months[key]["items"]
+            groups = _finance_payee_groups(month_items)
+            month_total = sum(item["amount"] for item in month_items)
+            sections.append(
+                {
+                    "title": months[key]["label"],
+                    "meta": len(month_items),
+                    "total_fmt": _finance_money(month_total),
+                    "formula": _finance_formula(groups, month_total),
+                    "groups": groups,
+                }
+            )
+    return {"total": total, "total_fmt": _finance_money(total), "count": len(items), "sections": sections}
+
+
+@app.get("/finance/breakdown")
+def finance_breakdown():
+    conn = get_db()
+    period = request.args.get("period") or "year"
+    start, end, period = _finance_period_bounds(
+        period, request.args.get("start"), request.args.get("end")
+    )
+    parent_id = request.args.get("parent_id", type=int)
+    sub_id = request.args.get("sub_id", type=int)
+    q = (request.args.get("q") or "").strip()
+    view = request.args.get("view") if request.args.get("view") in ("month", "payee") else "month"
+    report = _finance_breakdown(conn, start, end, parent_id, sub_id, q, view)
+    return render_template(
+        "finance_breakdown.html",
+        period=period,
+        start=start.isoformat(),
+        end=end.isoformat(),
+        start_label=start.strftime("%d.%m.%Y"),
+        end_label=end.strftime("%d.%m.%Y"),
+        parent_id=parent_id,
+        sub_id=sub_id,
+        q=q,
+        view=view,
+        report=report,
+        parents=_finance_list_parents(conn),
+        subs=_finance_list_subs(conn),
+        recent_categories=_finance_recent_categories(conn),
+        recent_descriptions=_finance_recent_descriptions(conn),
+        today=datetime.now().astimezone().date().isoformat(),
+    )
+
+
+@app.get("/finance/expenses")
+def finance_expenses():
+    conn = get_db()
+    period = request.args.get("period") or "month"
+    start, end, period = _finance_period_bounds(
+        period, request.args.get("start"), request.args.get("end")
+    )
+    parent_id = request.args.get("parent_id", type=int)
+    sub_id = request.args.get("sub_id", type=int)
+    q = (request.args.get("q") or "").strip()
+
+    where = "WHERE e.expense_date >= ? AND e.expense_date <= ?"
+    params: list = [start.isoformat(), end.isoformat()]
+    if sub_id:
+        where += " AND e.subcategory_id = ?"
+        params.append(sub_id)
+    elif parent_id:
+        where += " AND p.id = ?"
+        params.append(parent_id)
+    if q:
+        where += " AND (e.description LIKE ? OR s.name LIKE ? OR p.name LIKE ?)"
+        like = f"%{q}%"
+        params.extend([like, like, like])
+    summary = conn.execute(
+        f"""
+        SELECT COUNT(*) AS cnt, COALESCE(SUM(e.amount), 0) AS total
+        FROM finance_expenses e
+        JOIN finance_subcategories s ON s.id = e.subcategory_id
+        JOIN finance_parent_categories p ON p.id = s.parent_id
+        {where}
+        """,
+        params,
+    ).fetchone()
+    rows = conn.execute(
+        f"""
+        SELECT e.id, e.amount, e.description, e.expense_date, e.created_at,
+               s.id AS subcategory_id, s.name AS sub_name, s.emoji AS sub_emoji,
+               p.id AS parent_id, p.name AS parent_name, p.emoji AS parent_emoji
+        FROM finance_expenses e
+        JOIN finance_subcategories s ON s.id = e.subcategory_id
+        JOIN finance_parent_categories p ON p.id = s.parent_id
+        {where}
+        ORDER BY e.expense_date DESC, e.id DESC
+        LIMIT 500
+        """,
+        params,
+    ).fetchall()
     expenses = []
     for r in rows:
         amount = float(r["amount"])
@@ -9224,7 +9901,7 @@ def finance_expenses():
                 "parent": _finance_category_label(r["parent_emoji"], r["parent_name"]),
             }
         )
-    total = sum(e["amount"] for e in expenses)
+    total = float(summary["total"] or 0)
     return render_template(
         "finance_expenses.html",
         period=period,
@@ -9235,7 +9912,7 @@ def finance_expenses():
         sub_id=sub_id,
         expenses=expenses,
         total_fmt=_finance_money(total),
-        count=len(expenses),
+        count=int(summary["cnt"] or 0),
         parents=_finance_list_parents(conn),
         subs=_finance_list_subs(conn),
         recent_categories=_finance_recent_categories(conn),

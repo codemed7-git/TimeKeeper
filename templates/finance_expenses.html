@@ -68,7 +68,11 @@
     </div>
   </form>
 
-  <section class="card">
+  <details class="card finance-history">
+    <summary>
+      <span class="card-title">История операций</span>
+      <span class="muted">{{ count }} записей · {{ total_fmt }} ₽ · открыть список</span>
+    </summary>
     {% if expenses %}
     <div class="finance-table-wrap">
       <table class="finance-table">
@@ -116,7 +120,7 @@
     {% else %}
     <p class="muted">Нет расходов по фильтру.</p>
     {% endif %}
-  </section>
+  </details>
 </main>
 
 <div class="modal" id="modal-finance-edit" hidden>

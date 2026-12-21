@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "timekeeper-todo": {
+      "command": "python",
+      "args": ["${workspaceFolder}/agent_mcp/todo_server.py"],
+      "env": {
+        "TIMEKEEPER_URL": "http://127.0.0.1:7777"
+      }
+    },
+    "timekeeper-knowledge": {
+      "command": "python",
+      "args": ["${workspaceFolder}/agent_mcp/knowledge_server.py"],
+      "env": {
+        "TIMEKEEPER_DB": "${workspaceFolder}/timekeeper.db"
+      }
+    }
+  }
+}

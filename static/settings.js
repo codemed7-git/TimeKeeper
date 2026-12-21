@@ -78,7 +78,7 @@
     if (note && message) note.textContent = `${message} · сохранено`;
     window.dispatchEvent(
       new CustomEvent("timekeeperappearancechange", {
-        detail: { theme: readTheme(), style: readStyle() },
+        detail: { theme: readTheme(), style: readStyle(), glass: readGlass() },
       })
     );
   }
@@ -93,16 +93,25 @@
     return STYLES.includes(s) ? s : "midnight";
   }
 
+  function readGlass() {
+    const g = ROOT.getAttribute("data-glass") || localStorage.getItem("tk-glass") || "1";
+    return g === "off" || g === "0" ? false : true;
+  }
+
   function restoreStoredAppearance() {
     try {
       const storedTheme = localStorage.getItem("tk-theme");
       const storedStyle = localStorage.getItem("tk-style");
+      const storedGlass = localStorage.getItem("tk-glass");
       const theme = THEMES.includes(storedTheme) ? storedTheme : "dark";
       const style = STYLES.includes(storedStyle) ? storedStyle : "midnight";
+      const glass = storedGlass === "0" ? false : true;
       ROOT.setAttribute("data-theme", theme);
       ROOT.setAttribute("data-style", style);
+      ROOT.setAttribute("data-glass", glass ? "on" : "off");
       if (theme !== storedTheme) localStorage.setItem("tk-theme", theme);
       if (style !== storedStyle) localStorage.setItem("tk-style", style);
+      if (storedGlass !== "0" && storedGlass !== "1") localStorage.setItem("tk-glass", glass ? "1" : "0");
     } catch (_) {}
     syncUi();
   }
@@ -127,9 +136,19 @@
     notifyAppearance(`Стиль «${STYLE_NAMES[style]}»`);
   }
 
+  function applyGlass(enabled) {
+    ROOT.setAttribute("data-glass", enabled ? "on" : "off");
+    try {
+      localStorage.setItem("tk-glass", enabled ? "1" : "0");
+    } catch (_) {}
+    syncUi();
+    notifyAppearance(enabled ? "Liquid Glass включён" : "Liquid Glass выключен");
+  }
+
   function syncUi() {
     const theme = readTheme();
     const style = readStyle();
+    const glass = readGlass();
     document.querySelectorAll("[data-theme-value]").forEach((btn) => {
       const on = btn.getAttribute("data-theme-value") === theme;
       btn.classList.toggle("is-active", on);
@@ -139,6 +158,9 @@
       const on = btn.getAttribute("data-style-value") === style;
       btn.classList.toggle("is-active", on);
       btn.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    document.querySelectorAll("[data-glass-toggle]").forEach((input) => {
+      input.checked = glass;
     });
   }
 
@@ -235,6 +257,9 @@
   document.querySelectorAll("[data-style-value]").forEach((btn) => {
     btn.addEventListener("click", () => applyStyle(btn.getAttribute("data-style-value")));
   });
+  document.querySelectorAll("[data-glass-toggle]").forEach((input) => {
+    input.addEventListener("change", () => applyGlass(!!input.checked));
+  });
 
   document.querySelectorAll("[data-nav-toggle]").forEach((input) => {
     input.addEventListener("change", (event) => {
@@ -243,7 +268,12 @@
   });
 
   window.addEventListener("storage", (event) => {
-    if (event.key === "tk-theme" || event.key === "tk-style" || event.key === null) {
+    if (
+      event.key === "tk-theme" ||
+      event.key === "tk-style" ||
+      event.key === "tk-glass" ||
+      event.key === null
+    ) {
       restoreStoredAppearance();
       notifyAppearance("Оформление обновлено");
     }

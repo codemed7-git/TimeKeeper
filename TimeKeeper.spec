@@ -8,7 +8,7 @@ a = Analysis(
         ('templates', 'templates'),
         ('static', 'static'),
     ],
-    hiddenimports=[],
+    hiddenimports=["agent_mcp.knowledge_guard"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

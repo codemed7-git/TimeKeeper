@@ -16,24 +16,304 @@
   let saving = false;
   let mode = "edit";
 
+  const KG_ICONS = {
+    search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg>',
+    plus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>',
+    fit: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"></path></svg>',
+    refresh: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6v5h-5M4 18v-5h5"></path><path d="M6.1 9a7 7 0 0 1 11.7-2.6L20 11M4 13l2.2 4.6A7 7 0 0 0 17.9 15"></path></svg>',
+    link: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1.1l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1"></path><path d="M14 11a5 5 0 0 0-7.1-.1l-2 2A5 5 0 0 0 12 20l1.1-1.1"></path></svg>',
+    unresolved: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" stroke-dasharray="2.5 3"></circle></svg>',
+    network: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="6" r="2"></circle><circle cx="18" cy="8" r="2"></circle><circle cx="9" cy="18" r="2"></circle><path d="m7.7 7 8.5 1M7 7.7l1.4 8.4M16.8 9.5l-6.5 7"></path></svg>',
+    pin: '<svg class="kg-editor__pin-icon" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" focusable="false"><path fill="currentColor" d="M14 4v5c0 1.12.37 2.16 1 3H9c.65-.85 1-1.9 1-3V4h4m3-2H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3V4h1c.55 0 1-.45 1-1s-.45-1-1-1z"/></svg>',
+  };
+
+  function prepareCompactChrome() {
+    const pane = root.querySelector(".kg-graph-pane");
+    const toolbar = root.querySelector(".kg-graph-toolbar");
+    if (!pane || !toolbar) return;
+
+    let popover = document.getElementById("kg-search-popover");
+    if (!popover) {
+      popover = document.createElement("div");
+      popover.id = "kg-search-popover";
+      popover.className = "kg-search-popover";
+      popover.hidden = true;
+      pane.insertBefore(popover, document.getElementById("kg-canvas"));
+    }
+    const search = document.getElementById("kg-search");
+    const searchWrap = search && search.closest(".kg-search");
+    const list = document.getElementById("kg-note-list");
+    if (searchWrap && searchWrap.parentElement !== popover) popover.appendChild(searchWrap);
+    if (list && list.parentElement !== popover) popover.appendChild(list);
+
+    let searchToggle = document.getElementById("kg-search-toggle");
+    if (!searchToggle) {
+      searchToggle = document.createElement("button");
+      searchToggle.type = "button";
+      searchToggle.id = "kg-search-toggle";
+      toolbar.insertBefore(searchToggle, toolbar.firstChild);
+    }
+    searchToggle.className = "btn btn--ghost btn--xs kg-icon-btn";
+    searchToggle.innerHTML = KG_ICONS.search;
+    searchToggle.title = "Поиск заметок";
+    searchToggle.setAttribute("aria-label", "Поиск заметок");
+    searchToggle.setAttribute("aria-expanded", "false");
+
+    let newNote = document.getElementById("kg-new-note");
+    if (!newNote) {
+      newNote = document.createElement("button");
+      newNote.type = "button";
+      newNote.id = "kg-new-note";
+    }
+    searchToggle.insertAdjacentElement("afterend", newNote);
+    newNote.className = "btn btn--ghost btn--xs kg-icon-btn";
+    newNote.innerHTML = KG_ICONS.plus;
+    newNote.title = "Новая заметка";
+    newNote.setAttribute("aria-label", "Новая заметка");
+
+    const compactButton = (id, icon, title) => {
+      const button = document.getElementById(id);
+      if (!button) return;
+      button.classList.add("kg-icon-btn");
+      button.innerHTML = icon;
+      button.title = title;
+      button.setAttribute("aria-label", title);
+    };
+    compactButton("kg-fit", KG_ICONS.fit, "Вписать граф");
+    compactButton("kg-reheat", KG_ICONS.refresh, "Перестроить граф");
+    compactButton("kg-link-mode", KG_ICONS.link, "Связать заметки");
+
+    const compactToggle = (inputId, icon, title) => {
+      const input = document.getElementById(inputId);
+      const label = input && input.closest(".kg-toggle");
+      if (!input || !label) return;
+      label.classList.add("kg-icon-toggle");
+      label.title = title;
+      label.querySelectorAll("span").forEach((span) => span.remove());
+      const glyph = document.createElement("span");
+      glyph.setAttribute("aria-hidden", "true");
+      glyph.innerHTML = icon;
+      const text = document.createElement("span");
+      text.className = "visually-hidden";
+      text.textContent = title;
+      label.append(glyph, text);
+    };
+    compactToggle("kg-show-unresolved", KG_ICONS.unresolved, "Несозданные заметки");
+    compactToggle("kg-show-all-links", KG_ICONS.network, "Все связи");
+
+    document.getElementById("kg-import-todo")?.remove();
+    document.getElementById("kg-graph-stats")?.remove();
+    document.getElementById("kg-toggle-mode")?.remove();
+    root.querySelector(".kg-sidebar__hint")?.remove();
+    root.querySelector(".kg-sidebar")?.remove();
+  }
+
+  function prepareEditorPanelChrome() {
+    const editor = document.getElementById("kg-editor");
+    const actions = editor && editor.querySelector(".kg-editor__actions");
+    if (!editor || !actions) return;
+
+    let resizeHandle = document.getElementById("kg-editor-resize");
+    if (!resizeHandle) {
+      resizeHandle = document.createElement("div");
+      resizeHandle.id = "kg-editor-resize";
+      resizeHandle.className = "kg-editor__resize";
+      resizeHandle.setAttribute("role", "separator");
+      resizeHandle.setAttribute("aria-label", "Изменить ширину панели");
+      resizeHandle.setAttribute("aria-orientation", "vertical");
+      resizeHandle.tabIndex = 0;
+      editor.prepend(resizeHandle);
+    }
+
+    let pinRow = editor.querySelector(".kg-editor__pin-row");
+    if (!pinRow) {
+      pinRow = document.createElement("div");
+      pinRow.className = "kg-editor__pin-row";
+      editor.appendChild(pinRow);
+    }
+
+    let pinButton = document.getElementById("kg-pin-editor");
+    if (!pinButton) {
+      pinButton = document.createElement("button");
+      pinButton.type = "button";
+      pinButton.id = "kg-pin-editor";
+      pinRow.appendChild(pinButton);
+    } else if (pinButton.parentElement !== pinRow) {
+      pinRow.appendChild(pinButton);
+    }
+    pinButton.className = "kg-editor__pin";
+    pinButton.innerHTML = KG_ICONS.pin;
+  }
+
+  prepareCompactChrome();
+  prepareEditorPanelChrome();
+
   const els = {
     list: document.getElementById("kg-note-list"),
     search: document.getElementById("kg-search"),
+    searchToggle: document.getElementById("kg-search-toggle"),
+    searchPopover: document.getElementById("kg-search-popover"),
     canvas: document.getElementById("kg-canvas"),
     empty: document.getElementById("kg-graph-empty"),
-    stats: document.getElementById("kg-graph-stats"),
     editor: document.getElementById("kg-editor"),
     title: document.getElementById("kg-note-title"),
     body: document.getElementById("kg-note-body"),
     preview: document.getElementById("kg-note-preview"),
-    toggleModeBtn: document.getElementById("kg-toggle-mode"),
     status: document.getElementById("kg-save-status"),
+    privateToggle: document.getElementById("kg-note-private"),
     outgoing: document.getElementById("kg-outgoing"),
     incoming: document.getElementById("kg-incoming"),
     showUnresolved: document.getElementById("kg-show-unresolved"),
+    showAllLinks: document.getElementById("kg-show-all-links"),
     linkModeBtn: document.getElementById("kg-link-mode"),
     linkHint: document.getElementById("kg-link-hint"),
+    editorPin: document.getElementById("kg-pin-editor"),
+    editorResize: document.getElementById("kg-editor-resize"),
   };
+
+  // Older running Flask processes can keep the template cached. Inject the
+  // control as a compatibility fallback; a fresh process renders it server-side.
+  if (!els.showAllLinks && els.showUnresolved) {
+    const label = document.createElement("label");
+    label.className = "kg-toggle";
+    label.title = "Показать перекрёстные связи между тематическими ветками";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.id = "kg-show-all-links";
+    const text = document.createElement("span");
+    text.setAttribute("aria-hidden", "true");
+    text.innerHTML = KG_ICONS.network;
+    const accessibleText = document.createElement("span");
+    accessibleText.className = "visually-hidden";
+    accessibleText.textContent = "Все связи";
+    label.classList.add("kg-icon-toggle");
+    label.appendChild(input);
+    label.appendChild(text);
+    label.appendChild(accessibleText);
+    const unresolvedLabel = els.showUnresolved.closest(".kg-toggle");
+    if (unresolvedLabel) unresolvedLabel.insertAdjacentElement("afterend", label);
+    els.showAllLinks = input;
+  }
+
+  const EDITOR_PIN_KEY = "tk-knowledge-editor-pinned";
+  const EDITOR_WIDTH_KEY = "tk-knowledge-editor-width";
+  const EDITOR_NOTE_KEY = "tk-knowledge-editor-note-id";
+  let editorPinned = true;
+  let editorWidth = 420;
+  let restoreNoteId = null;
+
+  try {
+    const storedPin = localStorage.getItem(EDITOR_PIN_KEY);
+    editorPinned = storedPin !== "0";
+    if (storedPin == null) localStorage.setItem(EDITOR_PIN_KEY, "1");
+    const storedWidth = Number.parseInt(localStorage.getItem(EDITOR_WIDTH_KEY) || "", 10);
+    if (Number.isFinite(storedWidth)) editorWidth = storedWidth;
+    const storedNote = Number.parseInt(localStorage.getItem(EDITOR_NOTE_KEY) || "", 10);
+    if (Number.isFinite(storedNote)) restoreNoteId = storedNote;
+  } catch (_) {
+    /* Storage may be unavailable in a restricted browser context. */
+  }
+
+  function rememberOpenNote(id) {
+    try {
+      if (id == null) localStorage.removeItem(EDITOR_NOTE_KEY);
+      else localStorage.setItem(EDITOR_NOTE_KEY, String(id));
+    } catch (_) {
+      /* Keep working without durable note restore. */
+    }
+  }
+
+  function editorWidthLimits() {
+    const available = root.getBoundingClientRect().width || window.innerWidth || 1024;
+    const min = 300;
+    const max = Math.max(min, Math.min(760, available - 300));
+    return { min, max };
+  }
+
+  function setEditorWidth(width, persist) {
+    const limits = editorWidthLimits();
+    editorWidth = Math.round(Math.max(limits.min, Math.min(limits.max, Number(width) || 420)));
+    root.style.setProperty("--kg-editor-width", `${editorWidth}px`);
+    if (els.editorResize) {
+      els.editorResize.setAttribute("aria-valuemin", String(limits.min));
+      els.editorResize.setAttribute("aria-valuemax", String(limits.max));
+      els.editorResize.setAttribute("aria-valuenow", String(editorWidth));
+    }
+    if (persist) {
+      try {
+        localStorage.setItem(EDITOR_WIDTH_KEY, String(editorWidth));
+      } catch (_) {
+        /* Keep the in-memory width when storage is unavailable. */
+      }
+    }
+  }
+
+  function setEditorPinned(pinned, persist) {
+    editorPinned = !!pinned;
+    root.classList.toggle("editor-pinned", editorPinned);
+    if (els.editorPin) {
+      const action = editorPinned ? "Открепить панель" : "Закрепить панель";
+      els.editorPin.setAttribute("aria-pressed", String(editorPinned));
+      els.editorPin.setAttribute("aria-label", action);
+      els.editorPin.title = action;
+    }
+    if (persist !== false) {
+      try {
+        localStorage.setItem(EDITOR_PIN_KEY, editorPinned ? "1" : "0");
+      } catch (_) {
+        /* Keep the in-memory state when storage is unavailable. */
+      }
+    }
+  }
+
+  setEditorWidth(editorWidth, false);
+  setEditorPinned(editorPinned, true);
+
+  els.editorPin?.addEventListener("click", () => {
+    setEditorPinned(!editorPinned, true);
+  });
+
+  if (els.editorResize) {
+    let resizeDrag = null;
+
+    const finishEditorResize = (event) => {
+      if (!resizeDrag || (event && event.pointerId !== resizeDrag.pointerId)) return;
+      try {
+        els.editorResize.releasePointerCapture(resizeDrag.pointerId);
+      } catch (_) {
+        /* Pointer capture may already have been released. */
+      }
+      resizeDrag = null;
+      root.classList.remove("is-resizing-editor");
+      setEditorWidth(editorWidth, true);
+    };
+
+    els.editorResize.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || window.matchMedia("(max-width: 1100px)").matches) return;
+      event.preventDefault();
+      resizeDrag = {
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startWidth: els.editor.getBoundingClientRect().width,
+      };
+      els.editorResize.setPointerCapture(event.pointerId);
+      root.classList.add("is-resizing-editor");
+    });
+
+    els.editorResize.addEventListener("pointermove", (event) => {
+      if (!resizeDrag || event.pointerId !== resizeDrag.pointerId) return;
+      setEditorWidth(resizeDrag.startWidth + resizeDrag.startX - event.clientX, false);
+    });
+    els.editorResize.addEventListener("pointerup", finishEditorResize);
+    els.editorResize.addEventListener("pointercancel", finishEditorResize);
+
+    els.editorResize.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      event.preventDefault();
+      const step = event.shiftKey ? 48 : 24;
+      setEditorWidth(editorWidth + (event.key === "ArrowLeft" ? step : -step), true);
+    });
+  }
 
   function graphTheme() {
     const styles = getComputedStyle(document.documentElement);
@@ -70,6 +350,7 @@
       body: note.body,
       created_at: note.created_at,
       updated_at: note.updated_at,
+      is_private: !!note.is_private,
       out_count: (note.outgoing || []).length,
       in_count: (note.incoming || []).length,
     };
@@ -86,6 +367,20 @@
 
   function setStatus(text) {
     if (els.status) els.status.textContent = text || "";
+  }
+
+  function setSearchOpen(open) {
+    if (!els.searchPopover || !els.searchToggle) return;
+    els.searchPopover.hidden = !open;
+    els.searchToggle.setAttribute("aria-expanded", open ? "true" : "false");
+    els.searchToggle.classList.toggle("is-active", open);
+    if (open) {
+      renderNoteList();
+      requestAnimationFrame(() => {
+        els.search.focus();
+        els.search.select();
+      });
+    }
   }
 
   async function api(url, options) {
@@ -135,7 +430,10 @@
       btn.querySelector(".kg-note-list__meta").textContent = links
         ? `${n.out_count || 0}→ · ←${n.in_count || 0}`
         : "без связей";
-      btn.addEventListener("click", () => openNote(n.id));
+      btn.addEventListener("click", () => {
+        setSearchOpen(false);
+        openNote(n.id);
+      });
       li.appendChild(btn);
       els.list.appendChild(li);
     });
@@ -195,8 +493,10 @@
     selectedId = note.id;
     els.editor.hidden = false;
     root.classList.add("has-editor");
+    rememberOpenNote(note.id);
     els.title.value = note.title || "";
     els.body.value = note.body || "";
+    if (els.privateToggle) els.privateToggle.checked = !!note.is_private;
     dirty = false;
     setStatus("");
     renderLinks(els.outgoing, note.outgoing || [], "Нет исходящих ссылок");
@@ -207,6 +507,33 @@
       if (mode === "read") renderPreview(els.body.value);
     } else {
       setEditorMode(note.body && note.body.trim() ? "read" : "edit");
+    }
+  }
+
+  async function setNotePrivate(isPrivate) {
+    if (!selectedId || saving) {
+      if (els.privateToggle) els.privateToggle.checked = !isPrivate;
+      return;
+    }
+    saving = true;
+    setStatus(isPrivate ? "Закрываю…" : "Открываю…");
+    try {
+      const data = await api(noteUrl(selectedId, "update"), {
+        method: "POST",
+        body: JSON.stringify({ is_private: !!isPrivate }),
+      });
+      if (data.graph) setGraph(data.graph);
+      if (data.note) {
+        syncNoteCache(data.note);
+        if (els.privateToggle) els.privateToggle.checked = !!data.note.is_private;
+      }
+      setStatus(isPrivate ? "Закрыта для MCP" : "Доступна для MCP");
+      renderNoteList();
+    } catch (err) {
+      if (els.privateToggle) els.privateToggle.checked = !isPrivate;
+      setStatus(err.message || "Не удалось изменить доступ");
+    } finally {
+      saving = false;
     }
   }
 
@@ -306,7 +633,11 @@
     try {
       const data = await api(noteUrl(selectedId, "update"), {
         method: "POST",
-        body: JSON.stringify({ title, body }),
+        body: JSON.stringify({
+          title,
+          body,
+          is_private: !!(els.privateToggle && els.privateToggle.checked),
+        }),
       });
       dirty = false;
       if (data.graph) setGraph(data.graph);
@@ -344,6 +675,7 @@
       const data = await api(noteUrl(selectedId, "delete"), { method: "POST", body: "{}" });
       notes = notes.filter((n) => n.id !== selectedId);
       selectedId = null;
+      rememberOpenNote(null);
       dirty = false;
       els.editor.hidden = true;
       root.classList.remove("has-editor");
@@ -362,6 +694,7 @@
   function closeEditor() {
     if (dirty) saveNote(true);
     selectedId = null;
+    rememberOpenNote(null);
     els.editor.hidden = true;
     root.classList.remove("has-editor");
     sim.highlightNoteId = null;
@@ -574,33 +907,40 @@
       renderPreview(els.body.value);
       els.body.hidden = true;
       els.preview.hidden = false;
-      if (els.toggleModeBtn) els.toggleModeBtn.textContent = "Править";
     } else {
       els.preview.hidden = true;
       els.body.hidden = false;
-      if (els.toggleModeBtn) els.toggleModeBtn.textContent = "Читать";
     }
   }
 
-  if (els.toggleModeBtn) {
-    els.toggleModeBtn.addEventListener("click", () => {
-      if (mode === "edit") {
-        if (dirty) saveNote(true);
-        setEditorMode("read");
-      } else {
-        setEditorMode("edit");
-        window.requestAnimationFrame(() => els.body.focus());
-      }
-    });
+  function enterEditMode() {
+    if (els.editor.hidden) return;
+    setEditorMode("edit");
+    window.requestAnimationFrame(() => els.body.focus());
+  }
+
+  function enterReadMode() {
+    if (els.editor.hidden || mode !== "edit") return;
+    if (dirty) saveNote(true);
+    setEditorMode("read");
   }
 
   if (els.preview) {
     els.preview.addEventListener("click", (ev) => {
       if (ev.target.closest(".kg-wikilink")) return;
-      setEditorMode("edit");
-      window.requestAnimationFrame(() => els.body.focus());
+      enterEditMode();
     });
   }
+
+  document.addEventListener(
+    "pointerdown",
+    (ev) => {
+      if (els.editor.hidden || mode !== "edit") return;
+      if (ev.target.closest("#kg-note-body, #kg-note-preview")) return;
+      enterReadMode();
+    },
+    true
+  );
 
   /* ---------- Direct linking (drag point to point on the graph) ---------- */
 
@@ -672,6 +1012,7 @@
     highlightNoteId: null,
     alpha: 1,
     showUnresolved: true,
+    showAllLinks: false,
     transform: { x: 0, y: 0, k: 1 },
     dragNode: null,
     panning: false,
@@ -693,6 +1034,7 @@
     const prev = new Map(sim.nodes.map((n) => [n.id, n]));
     const showU = !!els.showUnresolved.checked;
     sim.showUnresolved = showU;
+    sim.showAllLinks = !!(els.showAllLinks && els.showAllLinks.checked);
 
     const rawNodes = (graph.nodes || []).filter((n) => n.resolved || showU);
     const allowed = new Set(rawNodes.map((n) => n.id));
@@ -704,9 +1046,16 @@
         title: n.title,
         resolved: !!n.resolved,
         out: 0,
+        in: 0,
+        treeOut: 0,
+        depth: 0,
+        parentId: null,
+        isRoot: false,
         r: 7,
         x: old ? old.x : 0,
         y: old ? old.y : 0,
+        anchorX: old ? old.anchorX : 0,
+        anchorY: old ? old.anchorY : 0,
         hasPos: !!old,
         born: old ? old.born : performance.now() + (preservePositions ? 0 : Math.random() * 350),
         hv: old ? old.hv : 0,
@@ -729,14 +1078,23 @@
       const t = idToNode.get(e.target);
       if (!s || !t) return;
       s.out += 1;
-      edges.push({ source: s, target: t });
+      t.in += 1;
+      edges.push({ source: s, target: t, primary: false, desired: 150 });
     });
+
+    const hierarchy = buildHierarchy(nodes, edges);
     nodes.forEach((n) => {
       n.r = nodeRadius(n);
     });
-    applyHierarchySizes(nodes, edges);
-
-    placeNodes(nodes, edges);
+    placeNodes(nodes, hierarchy);
+    edges.forEach((e) => {
+      if (e.primary) {
+        e.desired = Math.max(
+          115,
+          Math.hypot(e.target.anchorX - e.source.anchorX, e.target.anchorY - e.source.anchorY)
+        );
+      }
+    });
 
     sim.nodes = nodes;
     sim.edges = edges;
@@ -746,119 +1104,235 @@
   }
 
   function nodeRadius(n) {
-    const base = n.resolved ? 7 : 5;
-    return Math.min(30, base + Math.sqrt(n.out) * 4.5);
+    const base = n.resolved ? 11 : 7;
+    const hub = Math.sqrt(n.treeOut) * 4.5;
+    return Math.min(31, base + hub + (n.isRoot ? 6 : 0));
   }
 
-  // A node that (transitively) links to another, without being linked back,
-  // is higher in the hierarchy and must not be smaller than it.
-  function applyHierarchySizes(nodes, edges) {
-    const adj = new Map(nodes.map((n) => [n.id, []]));
-    edges.forEach((e) => adj.get(e.source.id).push(e.target));
-    const reach = new Map();
-    nodes.forEach((n) => {
-      const seen = new Set();
-      const stack = [n];
+  function buildHierarchy(nodes, edges) {
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const outgoing = new Map(nodes.map((n) => [n.id, []]));
+    const incoming = new Map(nodes.map((n) => [n.id, []]));
+    const undirected = new Map(nodes.map((n) => [n.id, []]));
+    edges.forEach((e) => {
+      outgoing.get(e.source.id).push(e.target);
+      incoming.get(e.target.id).push(e.source);
+      undirected.get(e.source.id).push(e.target);
+      undirected.get(e.target.id).push(e.source);
+    });
+
+    const components = [];
+    const componentSeen = new Set();
+    nodes.forEach((start) => {
+      if (componentSeen.has(start.id)) return;
+      const list = [];
+      const stack = [start];
+      componentSeen.add(start.id);
       while (stack.length) {
-        adj.get(stack.pop().id).forEach((t) => {
-          if (!seen.has(t.id)) {
-            seen.add(t.id);
-            stack.push(t);
+        const cur = stack.pop();
+        list.push(cur);
+        undirected.get(cur.id).forEach((next) => {
+          if (!componentSeen.has(next.id)) {
+            componentSeen.add(next.id);
+            stack.push(next);
           }
         });
       }
-      reach.set(n.id, seen);
+      components.push({ nodes: list, roots: [] });
     });
-    const pairs = [];
-    const byId = new Map(nodes.map((n) => [n.id, n]));
-    nodes.forEach((a) => {
-      reach.get(a.id).forEach((id) => {
-        if (!reach.get(id).has(a.id)) pairs.push([a, byId.get(id)]);
+
+    const children = new Map(nodes.map((n) => [n.id, []]));
+    components.forEach((component, componentIndex) => {
+      const ids = new Set(component.nodes.map((n) => n.id));
+      let roots = component.nodes.filter(
+        (n) => !incoming.get(n.id).some((source) => ids.has(source.id))
+      );
+      if (!roots.length) {
+        roots = component.nodes
+          .slice()
+          .sort((a, b) => (b.out - b.in) - (a.out - a.in) || b.out - a.out)
+          .slice(0, 1);
+      }
+      roots.sort((a, b) => b.out - a.out || a.title.localeCompare(b.title, "ru"));
+
+      const depth = new Map();
+      const queue = [];
+      roots.forEach((root) => {
+        depth.set(root.id, 0);
+        queue.push(root);
       });
-    });
-    for (let pass = 0; pass < nodes.length; pass++) {
-      let changed = false;
-      pairs.forEach(([anc, desc]) => {
-        const need = Math.min(46, desc.r + 2);
-        if (anc.r < need) {
-          anc.r = need;
-          changed = true;
+      while (queue.length) {
+        const cur = queue.shift();
+        outgoing.get(cur.id).forEach((next) => {
+          if (!ids.has(next.id)) return;
+          const candidate = depth.get(cur.id) + 1;
+          if (!depth.has(next.id) || candidate < depth.get(next.id)) {
+            depth.set(next.id, candidate);
+            queue.push(next);
+          }
+        });
+      }
+      component.nodes
+        .filter((n) => !depth.has(n.id))
+        .sort((a, b) => b.out - a.out)
+        .forEach((root) => {
+          roots.push(root);
+          depth.set(root.id, 0);
+        });
+
+      component.nodes.forEach((n) => {
+        n.depth = depth.get(n.id) || 0;
+        n.component = componentIndex;
+        n.isRoot = roots.includes(n);
+        if (n.isRoot) return;
+        const candidates = incoming
+          .get(n.id)
+          .filter((source) => ids.has(source.id) && (depth.get(source.id) || 0) < n.depth)
+          .sort(
+            (a, b) =>
+              (depth.get(b.id) || 0) - (depth.get(a.id) || 0) ||
+              b.out - a.out ||
+              a.title.localeCompare(b.title, "ru")
+          );
+        let parent = candidates[0];
+        if (!parent) {
+          parent = undirected
+            .get(n.id)
+            .filter((other) => ids.has(other.id) && (depth.get(other.id) || 0) < n.depth)
+            .sort((a, b) => (depth.get(b.id) || 0) - (depth.get(a.id) || 0))[0];
+        }
+        if (parent) {
+          n.parentId = parent.id;
+          children.get(parent.id).push(n);
+        } else {
+          n.isRoot = true;
+          roots.push(n);
         }
       });
-      if (!changed) break;
-    }
-  }
 
-  // Distance from a hub to its ring of children: the ring must fit them all.
-  function ringRadius(hub) {
-    return Math.max(70, hub.r + 44, hub.out * 8.5);
-  }
+      component.roots = Array.from(new Map(roots.map((n) => [n.id, n])).values());
+    });
 
-  function placeNodes(nodes, edges) {
-    const fresh = nodes.filter((n) => !n.hasPos);
-    if (!fresh.length) return;
-
-    const parentOf = new Map();
-    const children = new Map();
     edges.forEach((e) => {
-      if (!children.has(e.source.id)) children.set(e.source.id, []);
-      children.get(e.source.id).push(e.target);
-      const cur = parentOf.get(e.target.id);
-      if (!cur || e.source.out > cur.out) parentOf.set(e.target.id, e.source);
+      e.primary = e.target.parentId === e.source.id;
     });
-    const jitter = () => (Math.random() - 0.5) * 20;
+    nodes.forEach((n) => {
+      n.treeOut = children.get(n.id).length;
+    });
+    return { components, children, byId };
+  }
 
-    if (fresh.length < nodes.length) {
-      fresh.forEach((n) => {
-        const anchor = parentOf.get(n.id) || (children.get(n.id) || []).find((c) => c.hasPos);
-        const base = anchor && anchor.hasPos ? anchor : null;
-        const ang = Math.random() * Math.PI * 2;
-        const dist = base ? ringRadius(base) : 200;
-        n.x = (base ? base.x : 0) + Math.cos(ang) * dist + jitter();
-        n.y = (base ? base.y : 0) + Math.sin(ang) * dist + jitter();
-      });
-      return;
-    }
+  function placeNodes(nodes, hierarchy) {
+    const weights = new Map();
+    const subtreeWeight = (node) => {
+      if (weights.has(node.id)) return weights.get(node.id);
+      const kids = hierarchy.children.get(node.id) || [];
+      const value = Math.max(1, kids.reduce((sum, child) => sum + subtreeWeight(child), 0));
+      weights.set(node.id, value);
+      return value;
+    };
 
-    const hubs = nodes.filter((n) => n.out > 0);
-    hubs.sort((a, b) => b.out - a.out);
-    const placed = new Set();
-    const avg = hubs.length ? hubs.reduce((s, h) => s + ringRadius(h), 0) / hubs.length : 100;
-    hubs.forEach((h, idx) => {
-      const ang = idx * 2.39996;
-      const rad = idx === 0 ? 0 : Math.sqrt(idx) * avg * 2.2;
-      h.x = Math.cos(ang) * rad;
-      h.y = Math.sin(ang) * rad;
-      placed.add(h.id);
+    const layouts = hierarchy.components.map((component) => {
+      const placed = new Set();
+      const placeBranch = (parent, startAngle, span) => {
+        if (placed.has(parent.id)) return;
+        placed.add(parent.id);
+        const kids = (hierarchy.children.get(parent.id) || [])
+          .slice()
+          .sort((a, b) => subtreeWeight(b) - subtreeWeight(a) || a.title.localeCompare(b.title, "ru"));
+        if (!kids.length) return;
+        const total = kids.reduce((sum, child) => sum + subtreeWeight(child), 0);
+        const distance =
+          108 +
+          Math.min(90, Math.sqrt(subtreeWeight(parent)) * 21) +
+          Math.max(0, kids.length - 5) * 7;
+        let cursor = startAngle;
+        kids.forEach((child) => {
+          const share = span * (subtreeWeight(child) / total);
+          const angle = cursor + share / 2;
+          child.anchorX = parent.anchorX + Math.cos(angle) * distance;
+          child.anchorY = parent.anchorY + Math.sin(angle) * distance;
+          placeBranch(child, cursor + share * 0.06, Math.max(0.55, share * 0.88));
+          cursor += share;
+        });
+      };
+
+      const roots = component.roots
+        .slice()
+        .sort((a, b) => subtreeWeight(b) - subtreeWeight(a) || a.title.localeCompare(b.title, "ru"));
+      if (roots.length === 1) {
+        roots[0].anchorX = 0;
+        roots[0].anchorY = 0;
+        placeBranch(roots[0], -Math.PI / 2, Math.PI * 2);
+      } else {
+        const radius = Math.max(160, roots.length * 48);
+        roots.forEach((root, index) => {
+          const angle = -Math.PI / 2 + (index / roots.length) * Math.PI * 2;
+          root.anchorX = Math.cos(angle) * radius;
+          root.anchorY = Math.sin(angle) * radius;
+          placeBranch(root, angle - Math.PI / roots.length, (Math.PI * 2) / roots.length);
+        });
+      }
+
+      const xs = component.nodes.map((n) => n.anchorX);
+      const ys = component.nodes.map((n) => n.anchorY);
+      return {
+        component,
+        minX: Math.min(...xs),
+        maxX: Math.max(...xs),
+        minY: Math.min(...ys),
+        maxY: Math.max(...ys),
+      };
     });
-    hubs.forEach((h) => {
-      const kids = (children.get(h.id) || []).filter((c) => !placed.has(c.id));
-      const R = ringRadius(h);
-      const offset = Math.random() * Math.PI * 2;
-      kids.forEach((c, k) => {
-        const ang = offset + (k / kids.length) * Math.PI * 2;
-        c.x = h.x + Math.cos(ang) * R;
-        c.y = h.y + Math.sin(ang) * R;
-        placed.add(c.id);
+
+    let rowX = 0;
+    let rowY = 0;
+    let rowHeight = 0;
+    const maxRowWidth = 1500;
+    layouts
+      .sort((a, b) => b.component.nodes.length - a.component.nodes.length)
+      .forEach((layout) => {
+        const width = Math.max(140, layout.maxX - layout.minX + 180);
+        const height = Math.max(140, layout.maxY - layout.minY + 180);
+        if (rowX > 0 && rowX + width > maxRowWidth) {
+          rowX = 0;
+          rowY += rowHeight + 140;
+          rowHeight = 0;
+        }
+        const dx = rowX - layout.minX + 90;
+        const dy = rowY - layout.minY + 90;
+        layout.component.nodes.forEach((n) => {
+          n.anchorX += dx;
+          n.anchorY += dy;
+        });
+        rowX += width + 140;
+        rowHeight = Math.max(rowHeight, height);
       });
-    });
-    const rest = nodes.filter((n) => !placed.has(n.id));
-    const outer = placed.size
-      ? Math.max(...nodes.filter((n) => placed.has(n.id)).map((n) => Math.hypot(n.x, n.y))) + 90
-      : 120;
-    rest.forEach((n, k) => {
-      const ang = (k / Math.max(1, rest.length)) * Math.PI * 2;
-      n.x = Math.cos(ang) * outer;
-      n.y = Math.sin(ang) * outer;
+
+    const minX = Math.min(...nodes.map((n) => n.anchorX));
+    const maxX = Math.max(...nodes.map((n) => n.anchorX));
+    const minY = Math.min(...nodes.map((n) => n.anchorY));
+    const maxY = Math.max(...nodes.map((n) => n.anchorY));
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
+    const baseWidth = Math.max(1, maxX - minX);
+    const baseHeight = Math.max(1, maxY - minY);
+    const pane = els.canvas.parentElement;
+    const paneAspect = Math.max(0.75, Math.min(2.8, pane.clientWidth / Math.max(1, pane.clientHeight)));
+    const baseAspect = baseWidth / baseHeight;
+    const stretch = Math.max(0.72, Math.min(1.55, Math.sqrt(paneAspect / baseAspect)));
+    nodes.forEach((n) => {
+      n.anchorX = (n.anchorX - centerX) * stretch;
+      n.anchorY = (n.anchorY - centerY) / stretch;
+      if (!n.hasPos) {
+        n.x = n.anchorX;
+        n.y = n.anchorY;
+      }
     });
   }
 
   function updateStats() {
-    const resolved = sim.nodes.filter((n) => n.resolved).length;
-    const unresolved = sim.nodes.length - resolved;
-    els.stats.textContent = sim.nodes.length
-      ? `${resolved} зам.${unresolved ? ` · ${unresolved} несозд.` : ""} · ${sim.edges.length} связей`
-      : "";
+    /* Stats chip removed from the toolbar to free graph space. */
   }
 
   function stepSimulation() {
@@ -868,7 +1342,7 @@
 
     const alpha = sim.alpha;
     const n = nodes.length;
-    const charge = -260;
+    const charge = -175;
 
     for (let i = 0; i < n; i++) {
       for (let j = i + 1; j < n; j++) {
@@ -878,11 +1352,10 @@
         let dy = b.y - a.y;
         let dist2 = dx * dx + dy * dy || 0.01;
         let dist = Math.sqrt(dist2);
-        // hubs repel each other in proportion to the size of their clusters
-        const wa = 1 + a.out * 0.9;
-        const wb = 1 + b.out * 0.9;
+        const wa = 1 + a.treeOut * 0.55;
+        const wb = 1 + b.treeOut * 0.55;
         let force = (charge * alpha * Math.sqrt(wa * wb)) / Math.max(dist2, 100);
-        const minDist = a.r + b.r + 30;
+        const minDist = a.r + b.r + 24;
         if (dist < minDist) force -= (minDist - dist) * 0.5 * alpha;
         let fx = (dx / dist) * force;
         let fy = (dy / dist) * force;
@@ -895,13 +1368,14 @@
 
     for (let i = 0; i < edges.length; i++) {
       const e = edges[i];
+      if (!e.primary) continue;
       const a = e.source;
       const b = e.target;
       let dx = b.x - a.x;
       let dy = b.y - a.y;
       let dist = Math.sqrt(dx * dx + dy * dy) || 0.01;
-      let diff = dist - ringRadius(a);
-      let force = diff * 0.05 * alpha;
+      let diff = dist - e.desired;
+      let force = diff * 0.035 * alpha;
       let fx = (dx / dist) * force;
       let fy = (dy / dist) * force;
       a.vx += fx;
@@ -912,8 +1386,8 @@
 
     for (let i = 0; i < n; i++) {
       const node = nodes[i];
-      node.vx += (-node.x) * 0.003 * alpha;
-      node.vy += (-node.y) * 0.003 * alpha;
+      node.vx += (node.anchorX - node.x) * 0.018 * alpha;
+      node.vy += (node.anchorY - node.y) * 0.018 * alpha;
       if (node.fx != null) {
         node.x = node.fx;
         node.vx = 0;
@@ -990,6 +1464,7 @@
     let best = null;
     let bestDist = 8 / sim.transform.k;
     for (const e of sim.edges) {
+      if (!e.primary && !sim.showAllLinks) continue;
       const d = distToSegment(p.x, p.y, e.source.x, e.source.y, e.target.x, e.target.y);
       if (d < bestDist) {
         best = e;
@@ -1040,8 +1515,8 @@
     const hlId = sim.highlightNoteId;
     const hover = sim.hovered;
     const neighborIds = new Set();
+    const focusIds = new Set();
     if (hlId || hover) {
-      const focusIds = new Set();
       if (hover) focusIds.add(hover.id);
       sim.nodes.forEach((n) => {
         if (hlId && n.note_id === hlId) focusIds.add(n.id);
@@ -1066,6 +1541,10 @@
     });
 
     sim.edges.forEach((e, idx) => {
+      const secondaryVisible =
+        sim.showAllLinks || focusIds.has(e.source.id) || focusIds.has(e.target.id);
+      if (!e.primary && !secondaryVisible) return;
+      const secondary = !e.primary;
       const removable = sim.linkMode && !sim.linkFrom && sim.hoveredEdge === e;
       const active =
         removable || !dimming || (neighborIds.has(e.source.id) && neighborIds.has(e.target.id));
@@ -1090,10 +1569,16 @@
         width = 2.6 / k;
       } else {
         const grad = ctx.createLinearGradient(sx, sy, ex, ey);
-        grad.addColorStop(0, withAlpha(colors.accent, (active ? 0.22 : 0.08) * fade));
-        grad.addColorStop(1, withAlpha(colors.accent, (active ? 0.75 : 0.16) * fade));
+        grad.addColorStop(
+          0,
+          withAlpha(colors.accent, (secondary ? (active ? 0.09 : 0.035) : (active ? 0.22 : 0.08)) * fade)
+        );
+        grad.addColorStop(
+          1,
+          withAlpha(colors.accent, (secondary ? (active ? 0.32 : 0.08) : (active ? 0.75 : 0.16)) * fade)
+        );
         stroke = grad;
-        width = (active ? 1.8 : 1.1) / k;
+        width = (secondary ? (active ? 0.9 : 0.65) : (active ? 1.8 : 1.1)) / k;
       }
       ctx.beginPath();
       ctx.moveTo(sx, sy);
@@ -1101,14 +1586,16 @@
       ctx.strokeStyle = stroke;
       ctx.lineWidth = width;
       ctx.lineCap = "round";
+      if (secondary) ctx.setLineDash([4 / k, 5 / k]);
       ctx.stroke();
+      if (secondary) ctx.setLineDash([]);
 
       const arrowColor = removable
         ? withAlpha(colors.danger, 0.95)
-        : withAlpha(colors.accent, (active ? 0.85 : 0.2) * fade);
-      drawArrow(ctx, ex, ey, Math.atan2(uy, ux), 8 / k, arrowColor);
+        : withAlpha(colors.accent, (secondary ? (active ? 0.38 : 0.1) : (active ? 0.85 : 0.2)) * fade);
+      drawArrow(ctx, ex, ey, Math.atan2(uy, ux), (secondary ? 6 : 8) / k, arrowColor);
 
-      if (active && !removable && fade > 0.9 && dist > 40) {
+      if (!secondary && active && !removable && fade > 0.9 && dist > 40) {
         const t = ((now / 2600 + idx * 0.137) % 1 + 1) % 1;
         const px = sx + (ex - sx) * t;
         const py = sy + (ey - sy) * t;
@@ -1219,26 +1706,145 @@
         ctx.setLineDash([]);
       }
       ctx.restore();
+    });
 
-      const showLabel = k > 0.55 || selected || hovered || sim.nodes.length < 18;
-      if (showLabel && active && n.fade > 0.5) {
-        const fs = 12 + Math.min(3, n.out * 0.5);
-        ctx.font = `${n.out > 0 ? 600 : 500} ${fs / k}px "Segoe UI", system-ui, sans-serif`;
-        ctx.textAlign = "center";
-        ctx.textBaseline = "top";
-        const label = n.title.length > 28 ? n.title.slice(0, 27) + "…" : n.title;
-        const ty = n.y + r + 5 / k;
-        ctx.save();
-        ctx.globalAlpha = n.fade;
-        ctx.shadowColor = withAlpha(colors.accent, 0.0);
-        ctx.lineJoin = "round";
-        ctx.lineWidth = 3.5 / k;
-        ctx.strokeStyle = withAlpha(colors.bg, 0.8);
-        ctx.strokeText(label, n.x, ty);
-        ctx.fillStyle = n.resolved ? withAlpha(colors.text, 0.96) : withAlpha(colors.muted, 0.95);
-        ctx.fillText(label, n.x, ty);
-        ctx.restore();
+    const occupiedLabels = [];
+    const overlaps = (a, b) =>
+      a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    const labelNodes = sim.nodes
+      .slice()
+      .sort((a, b) => {
+        const aFocus = (hover && hover.id === a.id) || (hlId && a.note_id === hlId) ? 1 : 0;
+        const bFocus = (hover && hover.id === b.id) || (hlId && b.note_id === hlId) ? 1 : 0;
+        return (
+          bFocus - aFocus ||
+          Number(b.isRoot) - Number(a.isRoot) ||
+          b.treeOut - a.treeOut ||
+          a.depth - b.depth
+        );
+      });
+    labelNodes.forEach((n) => {
+      const selected = !!(hlId && n.note_id === hlId);
+      const hovered = !!(hover && hover.id === n.id);
+      const active = !dimming || neighborIds.has(n.id);
+      const important = selected || hovered || n.isRoot || n.treeOut > 0;
+      if (n.fade <= 0.5) return;
+
+      const fs = important ? 13.5 + Math.min(1.5, n.treeOut * 0.28) : 11.5;
+      ctx.font = `${important ? 650 : 500} ${fs / k}px "Segoe UI", system-ui, sans-serif`;
+      const maxChars = selected || hovered ? 44 : important ? 20 : 15;
+      const label = n.title.length > maxChars ? n.title.slice(0, maxChars - 1) + "…" : n.title;
+      const width = ctx.measureText(label).width;
+      const height = (fs + 5) / k;
+      const parent = n.parentId ? sim.nodes.find((candidate) => candidate.id === n.parentId) : null;
+      const r = n.dr + (selected ? 2 : 0);
+      const dx = parent ? n.x - parent.x : 0;
+      const dy = parent ? n.y - parent.y : 1;
+      const horizontal = Math.abs(dx) > Math.abs(dy) * 0.8;
+      let align = "center";
+      let baseline = "top";
+      let tx = n.x;
+      let ty = n.y + r + 5 / k;
+      if (horizontal) {
+        align = dx >= 0 ? "left" : "right";
+        baseline = "middle";
+        tx = n.x + (dx >= 0 ? 1 : -1) * (r + 6 / k);
+        ty = n.y;
+      } else if (dy < 0) {
+        baseline = "bottom";
+        ty = n.y - r - 5 / k;
       }
+      const screenX = w / 2 + sim.transform.x + n.x * k;
+      const screenY = h / 2 + sim.transform.y + n.y * k;
+      if (!horizontal && screenY > h - 34) {
+        baseline = "bottom";
+        ty = n.y - r - 5 / k;
+      } else if (!horizontal && screenY < 76) {
+        baseline = "top";
+        ty = n.y + r + 5 / k;
+      }
+      if (horizontal && screenX > w - 78) {
+        align = "right";
+        tx = n.x - r - 6 / k;
+      } else if (horizontal && screenX < 78) {
+        align = "left";
+        tx = n.x + r + 6 / k;
+      }
+
+      const makeRect = (x, y) => {
+        let left;
+        if (align === "left") left = x;
+        else if (align === "right") left = x - width;
+        else left = x - width / 2;
+        let top;
+        if (baseline === "top") top = y;
+        else if (baseline === "bottom") top = y - height;
+        else top = y - height / 2;
+        return {
+          left: left - 2 / k,
+          right: left + width + 2 / k,
+          top: top - 1 / k,
+          bottom: top + height + 1 / k,
+        };
+      };
+
+      const offsets = [
+        0,
+        11 / k,
+        -11 / k,
+        22 / k,
+        -22 / k,
+        33 / k,
+        -33 / k,
+        44 / k,
+        -44 / k,
+        55 / k,
+        -55 / k,
+        66 / k,
+        -66 / k,
+      ];
+      const screenRect = (candidate) => ({
+        left: w / 2 + sim.transform.x + candidate.left * k,
+        right: w / 2 + sim.transform.x + candidate.right * k,
+        top: h / 2 + sim.transform.y + candidate.top * k,
+        bottom: h / 2 + sim.transform.y + candidate.bottom * k,
+      });
+      let rect = makeRect(tx, ty);
+      let best = { x: tx, y: ty, rect, score: Infinity };
+      for (const offset of offsets) {
+        const candidateX = horizontal ? tx : tx + offset;
+        const candidateY = horizontal ? ty + offset : ty;
+        const candidate = makeRect(candidateX, candidateY);
+        const sr = screenRect(candidate);
+        const overflow =
+          Math.max(0, 4 - sr.left) +
+          Math.max(0, sr.right - (w - 4)) +
+          Math.max(0, 54 - sr.top) +
+          Math.max(0, sr.bottom - (h - 4));
+        const collisions = occupiedLabels.reduce(
+          (count, other) => count + Number(overlaps(candidate, other)),
+          0
+        );
+        const score = collisions * 1000 + overflow;
+        if (score < best.score) best = { x: candidateX, y: candidateY, rect: candidate, score };
+        if (score === 0) break;
+      }
+      tx = best.x;
+      ty = best.y;
+      rect = best.rect;
+      occupiedLabels.push(rect);
+
+      ctx.save();
+      ctx.globalAlpha = n.fade * (active ? 1 : 0.34);
+      ctx.textAlign = align;
+      ctx.textBaseline = baseline;
+      ctx.lineJoin = "round";
+      ctx.lineWidth = 1.8 / k;
+      ctx.strokeStyle = withAlpha(colors.bg, 0.86);
+      ctx.strokeText(label, tx, ty);
+      ctx.fillStyle = n.resolved ? withAlpha(colors.text, 0.96) : withAlpha(colors.muted, 0.95);
+      ctx.fillText(label, tx, ty);
+      ctx.restore();
     });
 
     ctx.restore();
@@ -1260,14 +1866,19 @@
     const bw = Math.max(40, maxX - minX);
     const bh = Math.max(40, maxY - minY);
     const parent = els.canvas.parentElement;
-    const pad = 80;
-    const k = Math.min(
+    const horizontalPad = 150;
+    const topInset = 62;
+    const bottomPad = 34;
+    const availableWidth = Math.max(80, parent.clientWidth - horizontalPad);
+    const availableHeight = Math.max(80, parent.clientHeight - topInset - bottomPad);
+    const fittedScale = Math.min(
       1.8,
-      Math.max(0.35, Math.min((parent.clientWidth - pad) / bw, (parent.clientHeight - pad) / bh))
+      Math.max(0.2, Math.min(availableWidth / bw, availableHeight / bh))
     );
+    const k = fittedScale * 0.92;
     sim.transform.k = k;
     sim.transform.x = (-(minX + maxX) / 2) * k;
-    sim.transform.y = (-(minY + maxY) / 2) * k;
+    sim.transform.y = (topInset - bottomPad) / 2 - ((minY + maxY) / 2) * k;
   }
 
   function canvasPos(evt) {
@@ -1428,18 +2039,44 @@
     els.linkModeBtn.addEventListener("click", () => setLinkMode(!sim.linkMode));
   }
 
+  if (els.searchToggle && els.searchPopover) {
+    els.searchToggle.addEventListener("click", () => {
+      setSearchOpen(els.searchPopover.hidden);
+    });
+    document.addEventListener("pointerdown", (evt) => {
+      if (
+        !els.searchPopover.hidden &&
+        !els.searchPopover.contains(evt.target) &&
+        !els.searchToggle.contains(evt.target)
+      ) {
+        setSearchOpen(false);
+      }
+    });
+  }
+
   document.addEventListener("keydown", (evt) => {
     if (evt.key !== "Escape") return;
+    if (els.searchPopover && !els.searchPopover.hidden) {
+      setSearchOpen(false);
+      return;
+    }
     if (sim.linkFrom) {
       sim.linkFrom = null;
       return;
     }
-    if (sim.linkMode) setLinkMode(false);
+    if (sim.linkMode) {
+      setLinkMode(false);
+      return;
+    }
+    if (!els.editor.hidden) closeEditor();
   });
 
-  document.getElementById("kg-new-note").addEventListener("click", () => createNote(""));
-  document.getElementById("kg-close-editor").addEventListener("click", closeEditor);
+  document.getElementById("kg-new-note")?.addEventListener("click", () => createNote(""));
+  document.getElementById("kg-close-editor")?.remove();
   document.getElementById("kg-delete-note").addEventListener("click", deleteNote);
+  els.privateToggle?.addEventListener("change", () => {
+    setNotePrivate(!!els.privateToggle.checked);
+  });
   const importBtn = document.getElementById("kg-import-todo");
   if (importBtn && urls.importTodo) {
     importBtn.addEventListener("click", async () => {
@@ -1485,8 +2122,16 @@
     sim.alpha = 1;
     setTimeout(fitView, 400);
   });
-  els.showUnresolved.addEventListener("change", () => rebuildSimulation(true));
-  els.search.addEventListener("input", renderNoteList);
+  if (els.showUnresolved) {
+    els.showUnresolved.addEventListener("change", () => rebuildSimulation(true));
+  }
+  if (els.showAllLinks) {
+    els.showAllLinks.addEventListener("change", () => {
+      sim.showAllLinks = !!els.showAllLinks.checked;
+      updateStats();
+    });
+  }
+  if (els.search) els.search.addEventListener("input", renderNoteList);
   els.title.addEventListener("input", scheduleSave);
   els.body.addEventListener("input", scheduleSave);
   els.title.addEventListener("keydown", (e) => {
@@ -1510,6 +2155,12 @@
 
   rebuildSimulation(false);
   renderNoteList();
+  if (
+    restoreNoteId != null &&
+    notes.some((note) => note.id === restoreNoteId)
+  ) {
+    openNote(restoreNoteId);
+  }
   requestAnimationFrame(draw);
   setTimeout(fitView, 50);
   setTimeout(fitView, 1400);

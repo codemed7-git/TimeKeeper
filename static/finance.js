@@ -222,7 +222,7 @@
 
   function renderBarChart(container, series, opts) {
     if (!container) return;
-    const values = series.map((d) => Number(d.total) || 0);
+    const values = series.map((d) => Math.max(0, Number(d.total) || 0));
     const max = Math.max(...values, 1);
     const w = container.clientWidth || 480;
     const h = opts.height || 180;
@@ -235,7 +235,7 @@
     const barW = Math.max(2, (w - padL - padR - gap * (n - 1)) / n);
     const bars = series
       .map((d, i) => {
-        const v = Number(d.total) || 0;
+        const v = Math.max(0, Number(d.total) || 0);
         const bh = ((h - padT - padB) * v) / max;
         const x = padL + i * (barW + gap);
         const y = h - padB - bh;
@@ -244,10 +244,94 @@
         return (
           `<g>` +
           `<rect class="finance-svg-bar" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(bh, v ? 2 : 0).toFixed(1)}" rx="2">` +
-          `<title>${label}: ${money(v)} ₽</title></rect>` +
+          `<title>${label}: ${money(Number(d.total) || 0)} ₽</title></rect>` +
           (showLabel
             ? `<text class="finance-svg-label" x="${(x + barW / 2).toFixed(1)}" y="${h - 8}" text-anchor="middle">${label}</text>`
             : "") +
+          `</g>`
+        );
+      })
+      .join("");
+    container.innerHTML =
+      `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" role="img">` +
+      bars +
+      `</svg>`;
+  }
+
+  function renderFlow(container, series) {
+    if (!container || !series.length) return;
+    const max = Math.max(
+      ...series.flatMap((d) => [Number(d.expense) || 0, Number(d.income) || 0]),
+      1
+    );
+    const w = container.clientWidth || 720;
+    const h = 250;
+    const padL = 8;
+    const padR = 8;
+    const padT = 16;
+    const padB = 32;
+    const n = series.length;
+    const groupW = (w - padL - padR) / n;
+    const barW = Math.max(3, Math.min(14, (groupW - 8) / 2));
+    const plotH = h - padT - padB;
+    const bars = series
+      .map((d, i) => {
+        const expense = Math.max(0, Number(d.expense) || 0);
+        const income = Math.max(0, Number(d.income) || 0);
+        const cx = padL + i * groupW + groupW / 2;
+        const expenseH = (plotH * expense) / max;
+        const incomeH = (plotH * income) / max;
+        const base = h - padB;
+        const label = d.label || "";
+        return (
+          `<g>` +
+          `<rect class="finance-svg-bar" x="${(cx - barW - 1).toFixed(1)}" y="${(base - expenseH).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(expenseH, expense ? 2 : 0).toFixed(1)}" rx="2">` +
+          `<title>${label}: расходы ${money(Number(d.expense) || 0)} ₽, доходы ${money(Number(d.income) || 0)} ₽, остаток ${money(Number(d.balance) || 0)} ₽</title></rect>` +
+          `<rect class="finance-svg-bar finance-svg-bar--income" x="${(cx + 1).toFixed(1)}" y="${(base - incomeH).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(incomeH, income ? 2 : 0).toFixed(1)}" rx="2">` +
+          `<title>${label}: расходы ${money(Number(d.expense) || 0)} ₽, доходы ${money(Number(d.income) || 0)} ₽, остаток ${money(Number(d.balance) || 0)} ₽</title></rect>` +
+          `<text class="finance-svg-label" x="${cx.toFixed(1)}" y="${h - 10}" text-anchor="middle">${label}</text>` +
+          `</g>`
+        );
+      })
+      .join("");
+    container.innerHTML =
+      `<svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" role="img">` +
+      bars +
+      `</svg>`;
+  }
+
+  function renderFlow(container, series) {
+    if (!container || !series.length) return;
+    const max = Math.max(
+      ...series.flatMap((d) => [Number(d.expense) || 0, Number(d.income) || 0]),
+      1
+    );
+    const w = container.clientWidth || 720;
+    const h = 250;
+    const padL = 8;
+    const padR = 8;
+    const padT = 16;
+    const padB = 32;
+    const n = series.length;
+    const groupW = (w - padL - padR) / n;
+    const barW = Math.max(3, Math.min(14, (groupW - 8) / 2));
+    const plotH = h - padT - padB;
+    const bars = series
+      .map((d, i) => {
+        const expense = Math.max(0, Number(d.expense) || 0);
+        const income = Math.max(0, Number(d.income) || 0);
+        const cx = padL + i * groupW + groupW / 2;
+        const expenseH = (plotH * expense) / max;
+        const incomeH = (plotH * income) / max;
+        const base = h - padB;
+        const label = d.label || "";
+        return (
+          `<g>` +
+          `<rect class="finance-svg-bar" x="${(cx - barW - 1).toFixed(1)}" y="${(base - expenseH).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(expenseH, expense ? 2 : 0).toFixed(1)}" rx="2">` +
+          `<title>${label}: расходы ${money(Number(d.expense) || 0)} ₽, доходы ${money(Number(d.income) || 0)} ₽, остаток ${money(Number(d.balance) || 0)} ₽</title></rect>` +
+          `<rect class="finance-svg-bar finance-svg-bar--income" x="${(cx + 1).toFixed(1)}" y="${(base - incomeH).toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(incomeH, income ? 2 : 0).toFixed(1)}" rx="2">` +
+          `<title>${label}: расходы ${money(Number(d.expense) || 0)} ₽, доходы ${money(Number(d.income) || 0)} ₽, остаток ${money(Number(d.balance) || 0)} ₽</title></rect>` +
+          `<text class="finance-svg-label" x="${cx.toFixed(1)}" y="${h - 10}" text-anchor="middle">${label}</text>` +
           `</g>`
         );
       })
@@ -307,13 +391,15 @@
     const parents = parseJsonAttr(root, "data-parents");
     const daily = parseJsonAttr(root, "data-daily");
     const monthly = parseJsonAttr(root, "data-monthly");
-    renderDonut(document.getElementById("finance-chart-parents"), parents);
-    renderBarChart(document.getElementById("finance-chart-daily"), daily, { height: 180, gap: 3 });
-    renderBarChart(document.getElementById("finance-chart-monthly"), monthly, { height: 180, gap: 8 });
-    window.addEventListener("resize", () => {
+    const weekday = parseJsonAttr(root, "data-weekday");
+    const draw = () => {
+      renderDonut(document.getElementById("finance-chart-parents"), parents);
       renderBarChart(document.getElementById("finance-chart-daily"), daily, { height: 180, gap: 3 });
-      renderBarChart(document.getElementById("finance-chart-monthly"), monthly, { height: 180, gap: 8 });
-    });
+      renderFlow(document.getElementById("finance-chart-monthly"), monthly);
+      renderBarChart(document.getElementById("finance-chart-weekday"), weekday, { height: 180, gap: 10 });
+    };
+    draw();
+    window.addEventListener("resize", draw);
   }
 
   function initExpenses() {

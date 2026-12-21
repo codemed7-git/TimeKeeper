@@ -3,12 +3,6 @@
 {% block title %}Граф знаний{% endblock %}
 
 {% block body %}
-<header class="header">
-  <div>
-    <h1 class="title">Граф знаний</h1>
-    <p class="subtitle muted">Заметки и связи между ними — вики-ссылки и граф</p>
-  </div>
-</header>
 <div
   class="kg"
   id="knowledge-app"
@@ -22,37 +16,47 @@
     "importTodo": url_for("knowledge_import_todo")
   } | tojson }}'
 >
-  <aside class="kg-sidebar">
-    <label class="kg-search">
-      <span class="visually-hidden">Поиск</span>
-      <input type="search" id="kg-search" class="input input--compact" placeholder="Поиск заметок…" autocomplete="off">
-    </label>
-    <button type="button" class="btn btn--primary kg-new-note-btn" id="kg-new-note">＋ Новая заметка</button>
-    <button type="button" class="btn btn--ghost btn--sm kg-import-btn" id="kg-import-todo" title="Импорт проектов и задач из TO-DO">Импорт из TO-DO</button>
-    <p class="kg-sidebar__hint muted">Связи через <code>[[название]]</code></p>
-    <ul class="kg-note-list" id="kg-note-list"></ul>
-  </aside>
-
+  <script>
+    (function () {
+      try {
+        if (localStorage.getItem("tk-knowledge-editor-pinned") !== "0") {
+          document.currentScript.parentElement.classList.add("editor-pinned");
+        }
+      } catch (_) {}
+    })();
+  </script>
   <section class="kg-graph-pane" aria-label="Граф">
     <div class="kg-graph-toolbar">
-      <button type="button" class="btn btn--ghost btn--xs" id="kg-fit" title="Вписать">Вписать</button>
-      <button type="button" class="btn btn--ghost btn--xs" id="kg-reheat" title="Перестроить">Перестроить</button>
+      <button type="button" class="btn btn--ghost btn--xs kg-icon-btn" id="kg-search-toggle" title="Поиск заметок" aria-label="Поиск заметок" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-4-4"></path></svg></button>
+      <button type="button" class="btn btn--ghost btn--xs kg-icon-btn" id="kg-new-note" title="Новая заметка" aria-label="Новая заметка"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+      <button type="button" class="btn btn--ghost btn--xs kg-icon-btn" id="kg-fit" title="Вписать граф" aria-label="Вписать граф"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"></path></svg></button>
+      <button type="button" class="btn btn--ghost btn--xs kg-icon-btn" id="kg-reheat" title="Перестроить граф" aria-label="Перестроить граф"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6v5h-5M4 18v-5h5"></path><path d="M6.1 9a7 7 0 0 1 11.7-2.6L20 11M4 13l2.2 4.6A7 7 0 0 0 17.9 15"></path></svg></button>
       <button
         type="button"
-        class="btn btn--ghost btn--xs kg-link-mode-btn"
+        class="btn btn--ghost btn--xs kg-link-mode-btn kg-icon-btn"
         id="kg-link-mode"
         aria-pressed="false"
+        aria-label="Связать заметки"
         title="Режим связи: перетащите одну точку на другую, чтобы связать их, или в пустое место — чтобы создать новую заметку. Клик по линии — разорвать связь."
-      >
-        <svg viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" focusable="false"><path fill="currentColor" d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/></svg>
-        Связать
-      </button>
+      ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 13a5 5 0 0 0 7.1.1l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1"></path><path d="M14 11a5 5 0 0 0-7.1-.1l-2 2A5 5 0 0 0 12 20l1.1-1.1"></path></svg></button>
       <span class="kg-link-hint muted" id="kg-link-hint" hidden>точку на точку — связать · в пустое место — новая заметка · клик по линии — разорвать · Esc — выйти</span>
-      <label class="kg-toggle">
+      <label class="kg-toggle kg-icon-toggle" title="Показывать несозданные заметки">
         <input type="checkbox" id="kg-show-unresolved" checked>
-        <span>Несозданные</span>
+        <span aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" stroke-dasharray="2.5 3"></circle></svg></span>
+        <span class="visually-hidden">Несозданные заметки</span>
       </label>
-      <span class="kg-graph-stats muted" id="kg-graph-stats"></span>
+      <label class="kg-toggle kg-icon-toggle" title="Показать все перекрёстные связи">
+        <input type="checkbox" id="kg-show-all-links">
+        <span aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="6" cy="6" r="2"></circle><circle cx="18" cy="8" r="2"></circle><circle cx="9" cy="18" r="2"></circle><path d="m7.7 7 8.5 1M7 7.7l1.4 8.4M16.8 9.5l-6.5 7"></path></svg></span>
+        <span class="visually-hidden">Все связи</span>
+      </label>
+    </div>
+    <div class="kg-search-popover" id="kg-search-popover" hidden>
+      <label class="kg-search">
+        <span class="visually-hidden">Поиск</span>
+        <input type="search" id="kg-search" class="input input--compact" placeholder="Поиск заметок…" autocomplete="off">
+      </label>
+      <ul class="kg-note-list" id="kg-note-list"></ul>
     </div>
     <canvas id="kg-canvas" class="kg-canvas"></canvas>
     <p class="kg-graph-empty muted" id="kg-graph-empty" hidden>
@@ -61,12 +65,15 @@
   </section>
 
   <aside class="kg-editor" id="kg-editor" hidden>
+    <div class="kg-editor__resize" id="kg-editor-resize" role="separator" aria-label="Изменить ширину панели" aria-orientation="vertical" tabindex="0"></div>
     <div class="kg-editor__head">
       <input type="text" id="kg-note-title" class="input kg-editor__title" placeholder="Название заметки" maxlength="200" autocomplete="off">
       <div class="kg-editor__actions">
         <span class="kg-editor__status muted" id="kg-save-status"></span>
-        <button type="button" class="btn btn--ghost btn--sm" id="kg-toggle-mode" title="Переключить чтение/редактирование">Читать</button>
-        <button type="button" class="btn btn--ghost btn--sm" id="kg-close-editor" title="Закрыть">Закрыть</button>
+        <label class="kg-private-toggle" title="Скрыть заметку от MCP и агентов">
+          <input type="checkbox" id="kg-note-private">
+          <span>Закрыть</span>
+        </label>
         <button type="button" class="btn btn--danger btn--sm" id="kg-delete-note">Удалить</button>
       </div>
     </div>
@@ -81,6 +88,20 @@
         <h3 class="kg-links-block__title">Обратные ссылки</h3>
         <ul class="kg-links" id="kg-incoming"></ul>
       </div>
+    </div>
+    <div class="kg-editor__pin-row">
+      <button
+        type="button"
+        class="kg-editor__pin"
+        id="kg-pin-editor"
+        aria-pressed="true"
+        title="Открепить панель"
+        aria-label="Открепить панель"
+      >
+        <svg class="kg-editor__pin-icon" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" focusable="false">
+          <path fill="currentColor" d="M14 4v5c0 1.12.37 2.16 1 3H9c.65-.85 1-1.9 1-3V4h4m3-2H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3V4h1c.55 0 1-.45 1-1s-.45-1-1-1z"/>
+        </svg>
+      </button>
     </div>
   </aside>
 </div>

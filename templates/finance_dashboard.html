@@ -9,6 +9,7 @@
   data-parents="{{ chart_parents|tojson|forceescape }}"
   data-daily="{{ chart_daily|tojson|forceescape }}"
   data-monthly="{{ chart_monthly|tojson|forceescape }}"
+  data-weekday="{{ chart_weekday|tojson|forceescape }}"
 >
   <header class="header">
     <div>
@@ -61,9 +62,16 @@
 
   <section class="finance-kpis">
     <article class="finance-kpi finance-kpi--accent">
-      <span class="finance-kpi__label">Сумма</span>
+      <span class="finance-kpi__label">Расходы</span>
       <strong class="finance-kpi__value">{{ dash.total_fmt }} ₽</strong>
       <span class="finance-kpi__meta muted">{{ dash.count }} записей</span>
+    </article>
+    <article class="finance-kpi">
+      <span class="finance-kpi__label">Доходы</span>
+      <strong class="finance-kpi__value">{{ dash.income_fmt }} ₽</strong>
+      <span class="finance-kpi__meta muted">
+        остаток {{ dash.balance_fmt }} ₽{% if dash.spend_share is not none %} · расходы {{ dash.spend_share }}% дохода{% endif %}
+      </span>
     </article>
     <article class="finance-kpi">
       <span class="finance-kpi__label">Среднее / день</span>
@@ -90,11 +98,26 @@
     </article>
   </section>
 
+  {% if dash.monthly|length > 1 %}
+  <section class="card finance-panel">
+    <div class="finance-panel__head">
+      <h2 class="card-title">Доходы и расходы по месяцам</h2>
+      <div class="finance-key" aria-hidden="true">
+        <span><i class="finance-key__swatch finance-key__swatch--expense"></i>Расходы</span>
+        <span><i class="finance-key__swatch finance-key__swatch--income"></i>Доходы</span>
+      </div>
+    </div>
+    <div class="finance-chart finance-chart--flow" id="finance-chart-monthly" aria-label="Доходы и расходы по месяцам"></div>
+  </section>
+  {% endif %}
+
   <div class="finance-grid">
+    {% if dash.daily|length <= 62 %}
     <section class="card finance-panel">
       <h2 class="card-title">По дням</h2>
       <div class="finance-chart" id="finance-chart-daily" aria-label="График расходов по дням"></div>
     </section>
+    {% endif %}
     <section class="card finance-panel">
       <h2 class="card-title">По группам</h2>
       <div class="finance-donut-wrap">
@@ -103,7 +126,7 @@
           {% for item in dash.by_parent %}
           <li>
             <span class="finance-legend__swatch" style="--swatch: {{ item.color }}"></span>
-            <span class="finance-legend__name">{{ item.label }}</span>
+            <a class="finance-legend__name" href="{{ url_for('finance_breakdown', period=period, start=start, end=end, parent_id=item.id) }}">{{ item.label }}</a>
             <span class="finance-legend__val">{{ item.total_fmt }} ₽</span>
             <span class="finance-legend__pct muted">{{ item.percent }}%</span>
           </li>
@@ -121,7 +144,7 @@
         {% for item in dash.by_sub %}
         <li class="finance-bars__row">
           <div class="finance-bars__head">
-            <span>{{ item.label }}</span>
+            <a href="{{ url_for('finance_breakdown', period=period, start=start, end=end, sub_id=item.id) }}">{{ item.label }}</a>
             <strong>{{ item.total_fmt }} ₽</strong>
           </div>
           <div class="finance-bars__track" aria-hidden="true">
@@ -133,16 +156,38 @@
       </ul>
     </section>
     <section class="card finance-panel">
-      <h2 class="card-title">12 месяцев</h2>
-      <div class="finance-chart" id="finance-chart-monthly" aria-label="Динамика по месяцам"></div>
+      <h2 class="card-title">Средний день недели</h2>
+      <p class="muted finance-panel__note">Сколько в среднем уходит в каждый день недели выбранного периода.</p>
+      <div class="finance-chart" id="finance-chart-weekday" aria-label="Средние расходы по дням недели"></div>
     </section>
   </div>
 
+  {% if dash.income_breakdown %}
   <section class="card finance-panel">
-    <div class="finance-panel__head">
-      <h2 class="card-title">Последние расходы</h2>
-      <a class="btn btn--ghost btn--sm" href="{{ url_for('finance_expenses', period=period, start=start, end=end) }}">Все</a>
-    </div>
+    <h2 class="card-title">Из чего состоит доход</h2>
+    <ul class="finance-bars">
+      {% set max_income = dash.income_breakdown[0].total if dash.income_breakdown else 1 %}
+      {% for item in dash.income_breakdown %}
+      <li class="finance-bars__row">
+        <div class="finance-bars__head">
+          <span>{{ item.label }}</span>
+          <strong>{{ item.total_fmt }} ₽</strong>
+        </div>
+        <div class="finance-bars__track" aria-hidden="true">
+          <span class="is-income" style="width: {{ (item.total / max_income * 100)|round(1) }}%"></span>
+        </div>
+        <span class="finance-bars__meta muted">{{ item.count }} шт.</span>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  <details class="card finance-history">
+    <summary>
+      <span class="card-title">История операций</span>
+      <span class="muted">{{ dash.recent|length }} последних · открыть список</span>
+    </summary>
     {% if dash.recent %}
     <div class="finance-table-wrap">
       <table class="finance-table">
@@ -170,7 +215,8 @@
       </table>
     </div>
     {% endif %}
-  </section>
+    <p class="finance-history__more"><a href="{{ url_for('finance_expenses', period=period, start=start, end=end) }}">Вся история за период</a></p>
+  </details>
   {% endif %}
 </main>
 {% endblock %}
