@@ -1,1 +1,1 @@
-python app.py
+@start "" pythonw.exe "%~dp0app.py"

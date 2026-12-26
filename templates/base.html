@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#050608">
-  <title>{% block title %}Учёт времени{% endblock %}</title>
+  <title>{% block title %}Учёт времени{% endblock %} — TimeKeeper [{{ request.environ.SERVER_PORT }}]</title>
   <script>
     (function () {
       try {
@@ -191,6 +191,19 @@
             <path fill="currentColor" d="M14 4v5c0 1.12.37 2.16 1 3H9c.65-.85 1-1.9 1-3V4h4m3-2H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3V4h1c.55 0 1-.45 1-1s-.45-1-1-1z"/>
           </svg>
         </button>
+        {% if can_shutdown() %}
+        <button type="button" class="app-sidebar__shutdown" id="app-shutdown"
+          data-url="{{ url_for('shutdown_timekeeper') }}"
+          data-instance="{{ config.TIMEKEEPER_INSTANCE }}"
+          data-status-url="{{ url_for('timekeeper_status') }}"
+          title="Выключить TimeKeeper и завершить фоновый процесс"
+          aria-label="Выключить TimeKeeper">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor"
+            stroke-width="2.3" stroke-linecap="round" aria-hidden="true">
+            <path d="M12 2v10M6.5 5.5a9 9 0 1 0 11 0"/>
+          </svg>
+        </button>
+        {% endif %}
       </div>
       <div class="app-sidebar__footer">
         <button
@@ -208,6 +221,10 @@
         </button>
       </div>
     </aside>
+    <dialog id="app-shutdown-dialog" class="ui-dialog__box" aria-labelledby="shutdown-title">
+      <h2 class="modal__title" id="shutdown-title">TimeKeeper выключен</h2>
+      <p class="subtitle">Вкладку можно закрыть. Чтобы продолжить работу, запустите TimeKeeper и обновите страницу.</p>
+    </dialog>
     <div class="page-content">
       {% if is_networking and ep != 'networking_unlock' %}
         {% include "_networking_tabs.html" %}

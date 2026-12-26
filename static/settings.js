@@ -42,6 +42,53 @@
     });
   }
 
+  const shutdownButton = document.getElementById("app-shutdown");
+  if (shutdownButton) {
+    const dialog = document.getElementById("app-shutdown-dialog");
+    const channel = window.BroadcastChannel && new BroadcastChannel("timekeeper-shutdown");
+
+    async function checkRestart() {
+      try {
+        const response = await fetch(shutdownButton.dataset.statusUrl, { cache: "no-store" });
+        if (response.ok && response.headers.get("X-TimeKeeper") === "running") {
+          const { instance } = await response.json();
+          if (instance !== shutdownButton.dataset.instance) {
+            window.location.reload();
+            return;
+          }
+        }
+      } catch {
+        // The local server is normally offline while the dialog is open.
+      }
+      window.setTimeout(checkRestart, 2500);
+    }
+
+    function showShutdown() {
+      if (dialog.open) return;
+      dialog.showModal();
+      window.setTimeout(checkRestart, 1500);
+    }
+
+    dialog.addEventListener("cancel", (event) => event.preventDefault());
+    if (channel) channel.onmessage = showShutdown;
+    shutdownButton.addEventListener("click", async () => {
+      shutdownButton.disabled = true;
+      try {
+        const response = await fetch(shutdownButton.dataset.url, {
+          method: "POST",
+          headers: { "X-TimeKeeper-Shutdown": "1" },
+        });
+        if (!response.ok || !(await response.json()).ok) throw new Error("Shutdown failed");
+      } catch {
+        shutdownButton.disabled = false;
+        window.uiToast("Не удалось выключить TimeKeeper", "error");
+        return;
+      }
+      showShutdown();
+      channel?.postMessage("shutdown");
+    });
+  }
+
   function readHiddenNavKeys() {
     try {
       const arr = JSON.parse(localStorage.getItem("tk-nav-hidden") || "[]");

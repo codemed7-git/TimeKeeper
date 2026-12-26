@@ -9,14 +9,15 @@ import secrets
 import sqlite3
 import sys
 import threading
-import webbrowser
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
 
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for
+from werkzeug.serving import make_server
 from werkzeug.utils import secure_filename
 
+from agent_mcp.browser_launch import already_running, open_browser
 from agent_mcp.knowledge_guard import ensure_schema as ensure_knowledge_private_schema
 
 
@@ -1541,6 +1542,7 @@ app = Flask(
     static_folder=str(bundle_dir() / "static"),
 )
 app.secret_key = os.environ.get("SECRET_KEY") or "timekeeper-local-dev-key"
+app.config["TIMEKEEPER_INSTANCE"] = uuid4().hex
 app.teardown_appcontext(close_db)
 
 
@@ -10197,18 +10199,60 @@ def finance_export_csv():
     )
 
 
+@app.get("/api/timekeeper/status")
+def timekeeper_status():
+    response = jsonify(instance=app.config["TIMEKEEPER_INSTANCE"])
+    response.headers["X-TimeKeeper"] = "running"
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.template_global()
+def can_shutdown():
+    return (
+        "shutdown_server" in app.extensions
+        and request.remote_addr in ("127.0.0.1", "::1")
+        and request.host.rsplit(":", 1)[0] in ("localhost", "127.0.0.1", "[::1]")
+    )
+
+
+@app.post("/api/shutdown")
+def shutdown_timekeeper():
+    if (
+        not can_shutdown()
+        or request.headers.get("Origin") != request.host_url.rstrip("/")
+        or request.headers.get("X-TimeKeeper-Shutdown") != "1"
+    ):
+        abort(403)
+    response = jsonify(ok=True)
+    # Finish sending the reply before stopping the threaded request loop.
+    response.call_on_close(app.extensions["shutdown_server"])
+    return response
+
+
 def main():
-    init_db()
     debug = os.environ.get("FLASK_DEBUG", "").lower() in ("1", "true", "yes")
     host = os.environ.get("HOST", "127.0.0.1")
     port = int(os.environ.get("PORT", "7777"))
+    reloading = os.environ.get("WERKZEUG_RUN_MAIN") == "true"
+    if not reloading and already_running(port):
+        open_browser(port)
+        return
+    init_db()
     if is_frozen():
         debug = False
         url = f"http://127.0.0.1:{port}/"
         print(f"TimeKeeper: {url}")
         print("Закройте это окно, чтобы остановить программу.")
-        threading.Timer(0.8, lambda: webbrowser.open(url)).start()
-    app.run(debug=debug, host=host, port=port)
+    if debug:
+        if not reloading:
+            threading.Timer(0.8, open_browser, args=(port,)).start()
+        app.run(debug=True, host=host, port=port)
+        return
+    with make_server(host, port, app, threaded=True) as server:
+        app.extensions["shutdown_server"] = server.shutdown
+        threading.Thread(target=open_browser, args=(port,), daemon=True).start()
+        server.serve_forever()
 
 
 if __name__ == "__main__":
