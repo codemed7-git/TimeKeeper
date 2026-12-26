@@ -3,6 +3,59 @@
   const urls = window.TODO_URLS;
   let draggedCard = null;
 
+  const board = document.getElementById("kanban-board");
+  const searchInput = document.getElementById("todo-board-search");
+  const searchStatus = document.getElementById("todo-board-search-status");
+
+  function highlightMatches(field, pattern) {
+    const text = field.textContent;
+    const matches = pattern ? Array.from(text.matchAll(pattern)) : [];
+    if (!matches.length) {
+      if (field.firstElementChild) field.textContent = text;
+      return false;
+    }
+
+    const fragment = document.createDocumentFragment();
+    let end = 0;
+    for (const match of matches) {
+      fragment.append(text.slice(end, match.index));
+      const mark = document.createElement("mark");
+      mark.textContent = match[0];
+      fragment.append(mark);
+      end = match.index + match[0].length;
+    }
+    fragment.append(text.slice(end));
+    field.replaceChildren(fragment);
+    return true;
+  }
+
+  function filterBoard() {
+    const query = searchInput.value.trim();
+    const pattern = query && new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
+    let total = 0;
+    board.classList.toggle("is-searching", Boolean(pattern));
+    board.querySelectorAll(".kanban-column").forEach((column) => {
+      let visible = 0;
+      column.querySelectorAll(".kanban-card").forEach((card) => {
+        const titleMatches = highlightMatches(card.querySelector(".kanban-card__title"), pattern);
+        const note = card.querySelector(".kanban-card__note");
+        const noteMatches = note && highlightMatches(note, pattern);
+        card.hidden = Boolean(pattern && !titleMatches && !noteMatches);
+        if (!card.hidden) visible++;
+      });
+      column.hidden = Boolean(pattern && !visible);
+      column.querySelector(".kanban-column__count").textContent = String(visible);
+      total += visible;
+    });
+    searchStatus.textContent = pattern ? (total ? `Найдено: ${total}` : "Совпадений нет") : "";
+  }
+
+  if (board && searchInput && searchStatus) {
+    searchInput.addEventListener("input", filterBoard);
+    window.addEventListener("pageshow", filterBoard);
+    filterBoard();
+  }
+
   /* Grow the textarea to fit its text (capped by CSS max-height, then it scrolls). */
   function autosizeTextarea(textarea) {
     textarea.style.height = "auto";
@@ -376,6 +429,10 @@
   }
 
   document.addEventListener("dragstart", (event) => {
+    if (event.target.closest(".kanban-board.is-searching")) {
+      event.preventDefault();
+      return;
+    }
     const card = event.target.closest(".kanban-card");
     if (!card) return;
     draggedCard = card;
@@ -444,6 +501,7 @@
   let draggedColumn = null;
 
   document.addEventListener("dragstart", (event) => {
+    if (event.defaultPrevented) return;
     const handle = event.target.closest && event.target.closest(".js-column-drag");
     if (!handle) return;
     const column = handle.closest(".kanban-column");

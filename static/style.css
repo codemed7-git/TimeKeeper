@@ -3690,7 +3690,41 @@ html[data-theme="light"] select.input optgroup {
 
 .page-todo-board .todo-board-header {
   flex: 0 0 auto;
+  justify-content: flex-start;
+  gap: 0.6rem 0.75rem;
   margin-bottom: 0.75rem;
+}
+
+.todo-board-search {
+  flex: 1 1 10rem;
+  max-width: 22rem;
+  margin-inline-start: auto;
+}
+
+.todo-board-search .input {
+  width: 100%;
+}
+
+.todo-board-search [role="status"] {
+  display: block;
+  font-size: 0.8rem;
+}
+
+.kanban-board.is-searching .kanban-column[hidden],
+.kanban-board.is-searching .kanban-card[hidden],
+.kanban-board.is-searching .kanban-collapse-form,
+.kanban-board.is-searching .kanban-column__drag {
+  display: none;
+}
+
+.kanban-board.is-searching .kanban-card {
+  cursor: auto;
+}
+
+.kanban-board.is-searching .kanban-card mark {
+  color: #271a00;
+  background: #ffe083;
+  border-radius: 2px;
 }
 
 .kanban-board-wrapper {
@@ -3764,7 +3798,7 @@ html[data-theme="light"] select.input optgroup {
   opacity: 0.5;
 }
 
-.kanban-column.is-collapsed .kanban-column__drag {
+:where(.kanban-board:not(.is-searching)) .kanban-column.is-collapsed .kanban-column__drag {
   display: none;
 }
 
@@ -4038,28 +4072,28 @@ html[data-theme="light"] select.input optgroup {
   color: var(--text);
 }
 
-.kanban-column.is-collapsed {
+:where(.kanban-board:not(.is-searching)) .kanban-column.is-collapsed {
   flex: 0 0 auto;
   width: 46px;
   min-width: 46px;
 }
 
-.kanban-column.is-collapsed .kanban-column__header {
+:where(.kanban-board:not(.is-searching)) .kanban-column.is-collapsed .kanban-column__header {
   align-items: center;
   justify-content: flex-start;
   height: 100%;
   padding: 0.6rem 0.3rem;
 }
 
-.kanban-column.is-collapsed .kanban-column__header-top {
+:where(.kanban-board:not(.is-searching)) .kanban-column.is-collapsed .kanban-column__header-top {
   display: contents;
 }
 
-.kanban-column.is-collapsed .kanban-collapse-form {
+:where(.kanban-board:not(.is-searching)) .kanban-column.is-collapsed .kanban-collapse-form {
   order: 0;
 }
 
-.kanban-column.is-collapsed .kanban-column__title {
+:where(.kanban-board:not(.is-searching)) .kanban-column.is-collapsed .kanban-column__title {
   order: 1;
   writing-mode: vertical-rl;
   transform: rotate(180deg);
@@ -4068,12 +4102,12 @@ html[data-theme="light"] select.input optgroup {
   margin: 0.6rem 0;
 }
 
-.kanban-column.is-collapsed .kanban-column__meta {
+:where(.kanban-board:not(.is-searching)) .kanban-column.is-collapsed .kanban-column__meta {
   order: 2;
   flex-direction: column;
 }
 
-.kanban-column.is-collapsed .kanban-column__cards {
+:where(.kanban-board:not(.is-searching)) .kanban-column.is-collapsed .kanban-column__cards {
   display: none;
 }
 

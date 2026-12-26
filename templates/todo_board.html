@@ -12,6 +12,11 @@
       <span class="muted"> · {{ fmt_created(project.created_at) }}</span>
     </p>
   </div>
+  <div class="todo-board-search" role="search">
+    <input type="search" id="todo-board-search" class="input" placeholder="Поиск по карточкам"
+      aria-label="Поиск по карточкам" aria-controls="kanban-board" autocomplete="off">
+    <span id="todo-board-search-status" class="muted" role="status"></span>
+  </div>
   <div class="todo-board-header__actions">
     <button type="button" class="btn btn--ghost btn--sm" data-open-modal="modal-new-column">Новая колонка</button>
     <a class="btn btn--ghost btn--sm" href="{{ url_for('todo_export_project', project_id=project.id) }}" download>Экспорт .md</a>
